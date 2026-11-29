@@ -214,6 +214,7 @@ export default function BroilerCycleRegisterPage() {
   };
   const [newFlockOpen,setNewFlockOpen] = useState(false);
   const [profilePlanId,setProfilePlanId] = useState<number|null>(null);
+  const [selectedCycleId, setSelectedCycleId] = useState<number | null>(null);
 
   const dirtyRowIds = useRef<Set<number>>(new Set());
 
@@ -226,6 +227,8 @@ export default function BroilerCycleRegisterPage() {
     }
 
     setLoading(true);
+    setSelectedCycleId(null);
+    gridRef.current?.api?.deselectAll();
 
     try {
       const response = await authenticatedFetch(
@@ -336,10 +339,6 @@ export default function BroilerCycleRegisterPage() {
         minWidth: 160,
         editable: true,
         cellClass: "editable-cell",
-      },
-      {
-        colId: "profileDetails", headerName: "Details", pinned: "left", width: 108, minWidth: 100, editable: false, sortable: false, filter: false,
-        cellRenderer: (params: {data?: BroilerCycleRow}) => <button type="button" style={{background:"#e7f1ec",color:"#07543f",border:"1px solid #cbded3",borderRadius:5,padding:"3px 9px",fontWeight:600,cursor:"pointer"}} onClick={(e)=>{e.stopPropagation();if(params.data)setProfilePlanId(params.data.id)}}>View ↗</button>,
       },
       {
         field: "placementDate",
@@ -641,7 +640,7 @@ export default function BroilerCycleRegisterPage() {
 
             <div className="grid-buttons">
               <button type="button" className="primary" disabled={!activeCompanyId || saving || loading} onClick={()=>{if(dirtyRowIds.current.size){alert("Save existing changes before creating a flock.");return;}setNewFlockOpen(true);}}>+ New flock</button>
-              <button type="button" disabled={!activeCompanyId||loading||saving} onClick={()=>{const row=gridRef.current?.api.getSelectedRows()[0];if(!row){alert("Select a flock first.");return;}setProfilePlanId(row.id);}}>Flock details</button>
+              <button type="button" disabled={!activeCompanyId || loading || saving || selectedCycleId === null} onClick={()=>{const row=gridRef.current?.api.getSelectedRows()[0];if(row && row.id === selectedCycleId)setProfilePlanId(row.id);}}>Flock details</button>
               <button type="button" onClick={deleteSelectedCycle} disabled={saving}>
                 Delete selected cycle
               </button>
@@ -659,7 +658,7 @@ export default function BroilerCycleRegisterPage() {
           <div className="formula-bar">
             <div className="formula-name">Cycle flow</div>
             <div className="formula-text">
-              Create planned flocks here. Supply & Demand reads the same placement records.
+              Select a cycle and click Flock details to review its saved profile. Supply & Demand reads the same placement records.
             </div>
           </div>
 
@@ -678,6 +677,7 @@ export default function BroilerCycleRegisterPage() {
               headerHeight={38}
               loading={loading}
               onGridReady={onGridReady}
+              onSelectionChanged={(event) => setSelectedCycleId(event.api.getSelectedRows()[0]?.id ?? null)}
               onCellValueChanged={(event) => {
                 if (event.data?.id) {
                   dirtyRowIds.current.add(event.data.id);
