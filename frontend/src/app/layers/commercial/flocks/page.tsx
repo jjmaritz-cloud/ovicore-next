@@ -1,5 +1,6 @@
 "use client";
 
+import LayerFlockCreateForm from "@/components/flocks/LayerFlockCreateForm";
 import LayerBMPAssignment from "@/components/ovicore/LayerBMPAssignment";
 import OviCoreMasterPage from "@/components/ovicore/OviCoreMasterPage";
 
@@ -723,102 +724,9 @@ function CommercialLayerFlockRegisterContent() {
     [],
   );
 
-  const addNewFlock = useCallback(async () => {
-    if (!activeCompanyId) {
-      alert(
-        "Select a company before creating a Commercial Layer flock.",
-      );
-      return;
-    }
-
-    setSaving(true);
-
-    try {
-      const response = await authenticatedFetch(
-        `${API_BASE}/api/layers/commercial/flocks/new-row?company_id=${activeCompanyId}`,
-        { method: "POST" },
-      );
-
-      if (!response.ok) {
-        throw new Error(
-          await readApiError(
-            response,
-            "Could not create the new Commercial Layer flock.",
-          ),
-        );
-      }
-
-      await fetchRows();
-    } catch (error) {
-      console.error(error);
-      alert(
-        error instanceof Error
-          ? error.message
-          : "Could not create the new Commercial Layer flock.",
-      );
-    } finally {
-      setSaving(false);
-    }
-  }, [activeCompanyId, fetchRows]);
-
-  const duplicateSelected = useCallback(async () => {
-    const selected =
-      gridRef.current?.api.getSelectedRows()[0];
-
-    if (!selected || !activeCompanyId) {
-      alert("Select a Commercial Layer flock to duplicate.");
-      return;
-    }
-
-    setSaving(true);
-
-    try {
-      const response = await authenticatedFetch(
-        `${API_BASE}/api/layers/commercial/flocks`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            company_id: activeCompanyId,
-            farm_id: selected.farmId,
-            shed_id: selected.shedId,
-            flock_code: `${selected.flockCode}-COPY`,
-            breed: selected.breed || null,
-            hatch_date: displayDateToIso(selected.hatchDate),
-            housed_date: displayDateToIso(selected.housedDate),
-            birds_housed: selected.birdsHoused,
-            planned_depletion_date: displayDateToIso(
-              selected.plannedDepletionDate,
-            ),
-            status: "Draft",
-            notes: selected.notes ?? "",
-          }),
-        },
-      );
-
-      if (!response.ok) {
-        throw new Error(
-          await readApiError(
-            response,
-            "Could not duplicate the selected flock.",
-          ),
-        );
-      }
-
-      await fetchRows();
-    } catch (error) {
-      console.error(error);
-      alert(
-        error instanceof Error
-          ? error.message
-          : "Could not duplicate the selected flock.",
-      );
-    } finally {
-      setSaving(false);
-    }
-  }, [activeCompanyId, fetchRows]);
+  const [createInitial,setCreateInitial]=useState<Record<string,string>|null>(null);
+  const addNewFlock=()=>{if(!activeCompanyId||dirtyCount){alert("Select a company and save pending edits first.");return;}setCreateInitial({});};
+  const duplicateSelected=()=>{const selected=gridRef.current?.api.getSelectedRows()[0];if(!selected||!activeCompanyId||dirtyCount){alert("Select a flock and save pending edits first.");return;}setCreateInitial({farm:String(selected.farmId),shed:String(selected.shedId),code:`${selected.flockCode}-COPY`,breed:selected.breed||"",notes:selected.notes||"",});};
 
   const deleteSelected = useCallback(async () => {
     const selected =
@@ -1175,6 +1083,7 @@ function CommercialLayerFlockRegisterContent() {
           />
         </div>
       </OviCoreTableCard>
+      {createInitial!==null && activeCompanyId && <LayerFlockCreateForm companyId={activeCompanyId} kind="commercial" sheds={shedOptions} destinations={[]} initial={createInitial} canAssign={!!(currentUser?.is_global_admin||currentUser?.is_company_admin)} onClose={()=>setCreateInitial(null)} onCreated={fetchRows}/>}
     </OviCoreMasterPage>
   );
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import LayerFlockCreateForm from "@/components/flocks/LayerFlockCreateForm";
 import LayerBMPAssignment from "@/components/ovicore/LayerBMPAssignment";
 import OviCoreMasterPage from "@/components/ovicore/OviCoreMasterPage";
 
@@ -848,97 +849,9 @@ function LayerRearingFlockRegisterContent() {
     [],
   );
 
-  const addNewFlock = useCallback(async () => {
-    if (!activeCompanyId) {
-      alert("Select a company before creating a rearing flock.");
-      return;
-    }
-
-    setSaving(true);
-
-    try {
-      const response = await authenticatedFetch(
-        `${API_BASE}/api/layers/rearing/flocks/new-row?company_id=${activeCompanyId}`,
-        { method: "POST" },
-      );
-
-      if (!response.ok) {
-        throw new Error(
-          await readApiError(
-            response,
-            "Could not create the new Commercial Rearing flock.",
-          ),
-        );
-      }
-
-      await fetchRows();
-    } catch (error) {
-      console.error(error);
-      alert(
-        error instanceof Error
-          ? error.message
-          : "Could not create the new Commercial Rearing flock.",
-      );
-    } finally {
-      setSaving(false);
-    }
-  }, [activeCompanyId, fetchRows]);
-
-  const duplicateSelected = useCallback(async () => {
-    const selected =
-      gridRef.current?.api.getSelectedRows()[0];
-
-    if (!selected || !activeCompanyId) {
-      alert("Select a rearing flock to duplicate.");
-      return;
-    }
-
-    setSaving(true);
-
-    try {
-      const response = await authenticatedFetch(
-        `${API_BASE}/api/layers/rearing/flocks`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            company_id: activeCompanyId,
-            farm_id: selected.farmId,
-            shed_id: selected.shedId,
-            destination_farm_id:
-              selected.destinationFarmId ?? null,
-            destination_shed_id:
-              selected.destinationShedId ?? null,
-            flock_code: `${selected.flockCode}-COPY`,
-            breed: selected.breed || null,
-            hatch_date: displayDateToIso(selected.hatchDate),
-            placement_date: displayDateToIso(
-              selected.placementDate,
-            ),
-            birds_placed: selected.birdsPlaced,
-            planned_transfer_date: displayDateToIso(
-              selected.plannedTransferDate,
-            ),
-            status: "Draft",
-            notes: selected.notes ?? "",
-          }),
-        },
-      );
-
-      if (!response.ok) {
-        throw new Error(await response.text());
-      }
-
-      await fetchRows();
-    } catch (error) {
-      console.error(error);
-      alert("Could not duplicate the selected flock.");
-    } finally {
-      setSaving(false);
-    }
-  }, [activeCompanyId, fetchRows]);
+  const [createInitial,setCreateInitial]=useState<Record<string,string>|null>(null);
+  const addNewFlock=()=>{if(!activeCompanyId||dirtyCount){alert("Select a company and save pending edits first.");return;}setCreateInitial({});};
+  const duplicateSelected=()=>{const selected=gridRef.current?.api.getSelectedRows()[0];if(!selected||!activeCompanyId||dirtyCount){alert("Select a flock and save pending edits first.");return;}setCreateInitial({farm:String(selected.farmId),shed:String(selected.shedId),code:`${selected.flockCode}-COPY`,breed:selected.breed||"",notes:selected.notes||"",destinationFarm:String(selected.destinationFarmId??""),destinationShed:String(selected.destinationShedId??""),});};
 
   const openTransferModal = useCallback(() => {
     const selected =
@@ -1505,6 +1418,7 @@ function LayerRearingFlockRegisterContent() {
           </div>
         </div>
       )}
+      {createInitial!==null && activeCompanyId && <LayerFlockCreateForm companyId={activeCompanyId} kind="rearing" sheds={rearingShedOptions} destinations={destinationShedOptions} initial={createInitial} canAssign={!!(currentUser?.is_global_admin||currentUser?.is_company_admin)} onClose={()=>setCreateInitial(null)} onCreated={fetchRows}/>}
     </OviCoreMasterPage>
   );
 }

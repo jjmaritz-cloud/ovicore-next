@@ -338,6 +338,10 @@ export default function BroilerCycleRegisterPage() {
         cellClass: "editable-cell",
       },
       {
+        colId: "profileDetails", headerName: "Details", pinned: "left", width: 108, minWidth: 100, editable: false, sortable: false, filter: false,
+        cellRenderer: (params: {data?: BroilerCycleRow}) => <button type="button" style={{background:"#e7f1ec",color:"#07543f",border:"1px solid #cbded3",borderRadius:5,padding:"3px 9px",fontWeight:600,cursor:"pointer"}} onClick={(e)=>{e.stopPropagation();if(params.data)setProfilePlanId(params.data.id)}}>View ↗</button>,
+      },
+      {
         field: "placementDate",
         headerName: "Placement Date",
         minWidth: 155,
@@ -736,7 +740,7 @@ export default function BroilerCycleRegisterPage() {
             .cycles-resize-handle:focus-visible span { background: #4d7e68; }
           `}</style>
         </section>
-      {profilePlanId!==null && activeCompanyId && <OviCoreFlockProfile companyId={activeCompanyId} planId={profilePlanId} onClose={()=>setProfilePlanId(null)}/>}
+      {profilePlanId!==null && activeCompanyId && <OviCoreFlockProfile companyId={activeCompanyId} planId={profilePlanId} summary={(()=>{const row=rows.find(r=>r.id===profilePlanId);return row?{"Farm":row.farmName,"Shed":row.shedName,"Cycle code":row.cycleCode,"Placement date":row.placementDate,"Processing date":row.processingDate,"Planned birds":row.plannedBirds,"Required chicks":row.requiredChicks,"Target density (kg/m²)":row.targetDensityKgM2,"Target liveweight (kg)":row.targetLwKg,"Grow-out days":row.growoutDays,"Status":row.status,"Notes":row.notes}:undefined})()} onClose={()=>setProfilePlanId(null)}/>}
       {newFlockOpen && activeCompanyId && <OviCoreFlockForm companyId={activeCompanyId} onClose={()=>setNewFlockOpen(false)} onCreated={fetchRows}/> }
     </OviCoreMasterPage>
   );
