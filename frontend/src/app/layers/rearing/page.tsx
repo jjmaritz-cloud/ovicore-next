@@ -1,295 +1,51 @@
 "use client";
-
-import OviCoreMasterPage from "@/components/ovicore/OviCoreMasterPage";
-
+import {useEffect,useState} from "react";
 import Link from "next/link";
+import OviCoreMasterPage from "@/components/ovicore/OviCoreMasterPage";
+import styles from "./overview.module.css";
 
-
-const actions = [
-  {
-    title: "Rearing Flocks",
-    description:
-      "Create and manage commercial pullet flocks by company, farm, shed, breed and placement date.",
-    href: "/layers/rearing/flocks",
-    status: "Build now",
-  },
-  {
-    title: "Daily Entry",
-    description:
-      "Capture birds, mortality, culls, feed, water, bodyweight, uniformity and comments.",
-    href: "/layers/rearing/daily-entry",
-    status: "Next",
-  },
-  {
-    title: "Performance",
-    description:
-      "Compare actual bodyweight, feed and mortality against breed or company standards.",
-    href: "/layers/rearing/performance",
-    status: "Planned",
-  },
-  {
-    title: "Transfer Readiness",
-    description:
-      "Review flock age, bodyweight, uniformity, vaccination and destination shed readiness.",
-    href: "/layers/rearing/transfer-readiness",
-    status: "Planned",
-  },
-];
-
-export default function LayerRearingHomePage() {
-  return (
-    <OviCoreMasterPage module="layers"
-          eyebrow="OviCore Layer Rearing"
-          title="Layer Rearing Overview"
-          description="Commercial pullet development from placement through transfer into the laying farm."
-          actions={[
-            {
-              label: "Egg Production",
-              href: "/layers",
-              type: "home",
-            },
-          ]}
-        >
-
-        <section className="rearing-summary">
-          <div>
-            <p className="eyebrow">Pullet Development</p>
-            <h2>Build strong laying flocks before transfer.</h2>
-            <p>
-              Track growth, uniformity, feed use, mortality and transfer
-              readiness across every commercial rearing flock.
-            </p>
-          </div>
-
-          <div className="rearing-stage-flow">
-            <span>Placement</span>
-            <b>→</b>
-            <span>Growth</span>
-            <b>→</b>
-            <span>Readiness</span>
-            <b>→</b>
-            <span>Transfer</span>
-          </div>
-        </section>
-
-        <section className="rearing-kpis">
-          <div>
-            <span>Active Flocks</span>
-            <strong>0</strong>
-            <p>Commercial pullet flocks currently in rear.</p>
-          </div>
-          <div>
-            <span>Birds in Rear</span>
-            <strong>0</strong>
-            <p>Latest closing birds across active flocks.</p>
-          </div>
-          <div>
-            <span>Transfers Due</span>
-            <strong>0</strong>
-            <p>Transfers planned within the next 30 days.</p>
-          </div>
-          <div>
-            <span>Attention Required</span>
-            <strong>0</strong>
-            <p>Flocks outside weight, uniformity or mortality targets.</p>
-          </div>
-        </section>
-
-        <section className="rearing-actions">
-          {actions.map((action) => (
-            <article key={action.title}>
-              <div className="card-top">
-                <h3>{action.title}</h3>
-                <span>{action.status}</span>
-              </div>
-              <p>{action.description}</p>
-              <Link href={action.href}>
-                Open {action.title}
-                <span aria-hidden="true">→</span>
-              </Link>
-            </article>
-          ))}
-        </section>
-
-        <style jsx>{`
-          .rearing-summary {
-            margin: 14px 0;
-            padding: clamp(18px, 2vw, 28px);
-            display: grid;
-            grid-template-columns: minmax(0, 1fr) auto;
-            align-items: center;
-            gap: 24px;
-            border: 1px solid #d8e8df;
-            border-radius: 18px;
-            background:
-              radial-gradient(circle at 100% 0, rgba(236, 157, 31, 0.11), transparent 30%),
-              linear-gradient(135deg, #f3fbf6, #ffffff);
-            box-shadow: 0 12px 28px rgba(18, 72, 52, 0.08);
-          }
-
-          .eyebrow {
-            margin: 0 0 7px;
-            color: #19744e;
-            font-size: 10px;
-            font-weight: 950;
-            letter-spacing: 0.12em;
-            text-transform: uppercase;
-          }
-
-          .rearing-summary h2 {
-            margin: 0;
-            color: #123e2f;
-            font-size: clamp(24px, 2.3vw, 36px);
-            line-height: 1.05;
-            letter-spacing: -0.04em;
-          }
-
-          .rearing-summary p:last-child {
-            max-width: 760px;
-            margin: 11px 0 0;
-            color: #637a70;
-            font-size: 13px;
-            line-height: 1.55;
-          }
-
-          .rearing-stage-flow {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            flex-wrap: wrap;
-            justify-content: flex-end;
-          }
-
-          .rearing-stage-flow span {
-            padding: 9px 11px;
-            border: 1px solid #d6e7dc;
-            border-radius: 999px;
-            background: #fff;
-            color: #214e3d;
-            font-size: 10px;
-            font-weight: 850;
-          }
-
-          .rearing-stage-flow b {
-            color: #d78c1c;
-          }
-
-          .rearing-kpis {
-            display: grid;
-            grid-template-columns: repeat(4, minmax(0, 1fr));
-            gap: 10px;
-            margin-bottom: 14px;
-          }
-
-          .rearing-kpis > div {
-            padding: 16px;
-            border: 1px solid #dce9e2;
-            border-radius: 14px;
-            background: #fff;
-            box-shadow: 0 8px 20px rgba(22, 71, 54, 0.06);
-          }
-
-          .rearing-kpis span {
-            color: #60756c;
-            font-size: 9px;
-            font-weight: 900;
-            letter-spacing: 0.08em;
-            text-transform: uppercase;
-          }
-
-          .rearing-kpis strong {
-            display: block;
-            margin-top: 5px;
-            color: #0c573d;
-            font-size: 25px;
-          }
-
-          .rearing-kpis p {
-            margin: 4px 0 0;
-            color: #71847c;
-            font-size: 10px;
-            line-height: 1.35;
-          }
-
-          .rearing-actions {
-            display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: 12px;
-          }
-
-          .rearing-actions article {
-            min-height: 180px;
-            display: flex;
-            flex-direction: column;
-            padding: 20px;
-            border: 1px solid #d9e8e0;
-            border-radius: 16px;
-            background: #fff;
-            box-shadow: 0 10px 24px rgba(19, 70, 51, 0.07);
-          }
-
-          .card-top {
-            display: flex;
-            align-items: flex-start;
-            justify-content: space-between;
-            gap: 14px;
-          }
-
-          .card-top h3 {
-            margin: 0;
-            color: #123e2f;
-            font-size: 20px;
-            letter-spacing: -0.03em;
-          }
-
-          .card-top > span {
-            padding: 6px 9px;
-            border-radius: 999px;
-            background: #eaf7ef;
-            color: #24734f;
-            font-size: 9px;
-            font-weight: 900;
-            text-transform: uppercase;
-          }
-
-          article > p {
-            margin: 12px 0;
-            color: #637a70;
-            font-size: 12px;
-            line-height: 1.5;
-          }
-
-          article > a {
-            display: flex;
-            justify-content: space-between;
-            margin-top: auto;
-            color: #0c7049;
-            font-size: 12px;
-            font-weight: 900;
-            text-decoration: none;
-          }
-
-          @media (max-width: 1050px) {
-            .rearing-summary {
-              grid-template-columns: 1fr;
-            }
-
-            .rearing-stage-flow {
-              justify-content: flex-start;
-            }
-
-            .rearing-kpis {
-              grid-template-columns: repeat(2, minmax(0, 1fr));
-            }
-          }
-
-          @media (max-width: 720px) {
-            .rearing-kpis,
-            .rearing-actions {
-              grid-template-columns: 1fr;
-            }
-          }
-        `}</style>
-      </OviCoreMasterPage>
-  );
+type Company={id:number;company_name:string;active:boolean};
+type Farm={id:number;name:string};
+type Flock={id:number;farm_id:number;shed_id:number;farm_name:string;shed_name:string;flock_code:string;breed:string|null;bmp_name:string|null;bmp_version:number|null;age_days:number|null;birds:number|null;record_date:string|null;bodyweight_g:number|null;weight_date:string|null;weight_target_g:number|null;weight_variance_pct:number|null;feed_g:number|null;mortality_pct:number|null;transfer_date:string|null;completed:number;on_time:number;schedule_issue:boolean};
+type Activity={id:string;flock_id:number;company_id:number;farm_id:number;shed_id:number;farm_name:string;shed_name:string;flock_code:string;title:string;category:string;instructions:string;start_date:string;due_date:string;display_status:"overdue"|"due"|"upcoming";version:number};
+type Data={today:string;farms:Farm[];flocks:Flock[];items:Activity[];issues:{flock_code:string;message:string}[]};
+const fmt=(n:number|null|undefined,d=0)=>n==null?"—":n.toLocaleString("en-AU",{maximumFractionDigits:d,minimumFractionDigits:d});
+const date=(s:string|null)=>s?s.split("-").reverse().join("/"):"—";
+async function request<T>(url:string,method="GET",body?:object,signal?:AbortSignal):Promise<T>{
+ const r=await fetch(url,{method,credentials:"include",cache:"no-store",signal,...(body?{headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{})});
+ if(!r.ok){const e=await r.json().catch(()=>null);throw new Error(r.status===401?"Session expired. Please sign in again.":typeof e?.detail==="string"?e.detail:`Request failed (${r.status})`);}return r.json();
+}
+export default function RearingOverview(){
+ const [companies,setCompanies]=useState<Company[]>([]),[company,setCompany]=useState<number|null>(null),[data,setData]=useState<Data|null>(null),[error,setError]=useState(""),[loading,setLoading]=useState(true),[refresh,setRefresh]=useState(0);
+ const [farm,setFarm]=useState(""),[shed,setShed]=useState(""),[flock,setFlock]=useState(""),[attention,setAttention]=useState(false),[status,setStatus]=useState("all");
+ const [selected,setSelected]=useState<Activity|null>(null),[actual,setActual]=useState(""),[comments,setComments]=useState(""),[confirmed,setConfirmed]=useState(false),[saving,setSaving]=useState(false),[signError,setSignError]=useState(""),[success,setSuccess]=useState("");
+ useEffect(()=>{const c=new AbortController();request<Company[]>("/api/access/companies","GET",undefined,c.signal).then(rows=>{if(c.signal.aborted)return;const list=rows.filter(r=>r.active);setCompanies(list);const wanted=Number(new URLSearchParams(location.search).get("company_id"));const preferred=Number(localStorage.getItem("ovicore_selected_company_id"));setCompany(list.find(r=>r.id===wanted)?.id??list.find(r=>r.id===preferred)?.id??(list.length===1?list[0].id:null));}).catch(e=>{if(!c.signal.aborted)setError(e.message);}).finally(()=>{if(!c.signal.aborted)setLoading(false);});return()=>c.abort();},[]);
+ useEffect(()=>{if(!company)return;const c=new AbortController();let pending=false;async function load(){if(pending||c.signal.aborted)return;pending=true;try{const d=await request<Data>(`/api/bmp/action-centre?company_id=${company}&scope=rearing`,"POST",undefined,c.signal);if(!c.signal.aborted){if(!Array.isArray(d.flocks)||!Array.isArray(d.farms))throw new Error("Updated dashboard API not available yet.");setData(d);setError("");}}catch(e){if(!c.signal.aborted){setData(null);setSelected(null);setError(e instanceof Error?e.message:"Dashboard unavailable");}}finally{pending=false;if(!c.signal.aborted)setLoading(false);}}setLoading(true);void load();const t=window.setInterval(()=>{if(document.visibilityState==="visible")void load();},60000);return()=>{c.abort();clearInterval(t);};},[company,refresh]);
+ function changeCompany(id:number|null){setCompany(id);setData(null);setError("");setSelected(null);setSuccess("");setFarm("");setShed("");setFlock("");if(id)localStorage.setItem("ovicore_selected_company_id",String(id));}
+ const all=data?.flocks??[],items=data?.items??[];const cutoff=new Date(`${data?.today??"2000-01-01"}T00:00:00Z`);cutoff.setUTCDate(cutoff.getUTCDate()+7);const end=cutoff.toISOString().slice(0,10);
+ const soon=(a:Activity)=>a.display_status==="due"||(a.display_status==="upcoming"&&a.start_date<=end);
+ const metrics=(f:Flock)=>{const a=items.filter(x=>x.flock_id===f.id);return {over:a.filter(x=>x.display_status==="overdue").length,soon:a.filter(soon).length};};
+ const attentionNeeded=(f:Flock)=>{const m=metrics(f);return m.over>0||m.soon>0||!f.bmp_name||f.schedule_issue;};
+ const scope=all.filter(f=>(!farm||String(f.farm_id)===farm)&&(!shed||String(f.shed_id)===shed)&&(!flock||String(f.id)===flock));
+ const shown=scope.filter(f=>!attention||attentionNeeded(f)).sort((a,b)=>metrics(b).over-metrics(a).over||Number(attentionNeeded(b))-Number(attentionNeeded(a))||metrics(b).soon-metrics(a).soon||a.farm_name.localeCompare(b.farm_name));
+ const scopedItems=items.filter(a=>scope.some(f=>f.id===a.flock_id));const visible=scopedItems.filter(a=>(!attention||shown.some(f=>f.id===a.flock_id))&&(status==="all"||(status==="soon"?soon(a):a.display_status===status)));
+ const complete=scope.reduce((n,f)=>n+f.completed,0),onTime=scope.reduce((n,f)=>n+f.on_time,0),known=scope.filter(f=>f.birds!=null),birds=known.reduce((n,f)=>n+(f.birds??0),0);
+ const farms=(data?.farms??[]).filter(f=>!farm||String(f.id)===farm);const sheds=Array.from(new Map(all.filter(f=>!farm||String(f.farm_id)===farm).map(f=>[f.shed_id,`${f.farm_name} · ${f.shed_name}`])).entries());
+ function review(a:Activity){setSelected(a);setActual(data?.today??"");setComments("");setConfirmed(false);setSignError("");setSuccess("");}
+ async function sign(){if(!selected||!data||saving||!confirmed||actual<selected.start_date||actual>data.today||selected.company_id!==company)return;setSaving(true);setSignError("");try{await request(`/api/bmp/layer-activities/rearing/${selected.flock_id}/complete?company_id=${company}`,"POST",{activity_id:selected.id,actual_date:actual,comments,confirmed:true});setSuccess(`${selected.title} signed off.`);setSelected(null);setRefresh(v=>v+1);}catch(e){setSignError(e instanceof Error?e.message:"Sign-off failed");}finally{setSaving(false);}}
+ const query=company?`?company_id=${company}`:"";
+ return <OviCoreMasterPage module="layers" eyebrow="OviCore · Commercial Rearing" title="Operational Overview" description="Service manager view of assigned farms, flock performance and BMP activities." actions={[{label:"Egg Production",href:"/layers",type:"home"}]}>
+ <div className={styles.root}>
+ <div className={styles.toolbar}><label>Company<select disabled={saving} value={company??""} onChange={e=>changeCompany(Number(e.target.value)||null)}><option value="">Select company</option>{companies.map(c=><option key={c.id} value={c.id}>{c.company_name}</option>)}</select></label><label>Farm<select value={farm} onChange={e=>{setFarm(e.target.value);setShed("");setFlock("");}}><option value="">All assigned farms</option>{data?.farms.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label><label>Shed<select value={shed} onChange={e=>{setShed(e.target.value);setFlock("");}}><option value="">All sheds</option>{sheds.map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label><label>Flock<select value={flock} onChange={e=>setFlock(e.target.value)}><option value="">All flocks</option>{all.filter(f=>(!farm||String(f.farm_id)===farm)&&(!shed||String(f.shed_id)===shed)).map(f=><option key={f.id} value={f.id}>{f.flock_code}</option>)}</select></label><label className={styles.check}><input type="checkbox" checked={attention} onChange={e=>setAttention(e.target.checked)}/> Attention only</label><button onClick={()=>setRefresh(v=>v+1)} disabled={!company||loading||saving}>Refresh</button></div>
+ <div className={styles.nav}><Link href={`/layers/rearing/flocks${query}`}>Flock register ↗</Link><Link href={`/layers/rearing/daily-entry${query}`}>Daily entry ↗</Link><Link href={`/layers/rearing/mortality${query}`}>Mortality insights ↗</Link><Link href={`/management/flocks${query}`}>BMP Studio ↗</Link></div>
+ {error&&<div role="alert" className={styles.error}>{error} <Link href="/login">Sign in</Link></div>}{success&&<div role="status" className={styles.success}>{success}</div>}
+ {loading&&!data&&<p>Loading live operational records…</p>}{!loading&&!data&&!error&&<p>Select a company to view authorised farms.</p>}
+ {data&&<><div className={styles.meta}>Operational date: {date(data.today)} · Figures follow farm, shed and flock filters · Attention filter affects tables only</div>
+ <div className={styles.kpis}>{[["Assigned farms",farms.length,"Authorised farm scope",""],["Active flocks",scope.length,"Currently in rear",""],["Recorded closing birds",known.length?fmt(birds):"—",`${known.length}/${scope.length} flocks recorded`,""],["Overdue activities",scopedItems.filter(a=>a.display_status==="overdue").length,"Awaiting completion","red"],["Due within 7 days",scopedItems.filter(soon).length,"Includes in-progress windows","orange"],["Without BMP",scope.filter(f=>!f.bmp_name).length,"Assignment required","orange"],["On-time sign-offs",complete?`${fmt(100*onTime/complete,1)}%`:"—",`${onTime}/${complete} completed activities`,""],["Transfer dates ≤30 days",scope.filter(f=>f.transfer_date&&f.transfer_date>=data.today&&f.transfer_date<=new Date(Date.parse(data.today)+30*86400000).toISOString().slice(0,10)).length,"Planned dates, not readiness",""]].map(([label,value,detail,tone])=><div key={label} className={styles.kpi} data-tone={tone}><span>{label}</span><strong>{value}</strong><small>{detail}</small></div>)}</div>
+ <section className={styles.card}><h2>Farm overview</h2><div className={styles.scroll}><table><thead><tr>{["Farm","Active flocks","Recorded birds","Overdue","Due soon","No BMP","On-time sign-offs"].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{farms.map(f=>{const rows=scope.filter(r=>r.farm_id===f.id),a=scopedItems.filter(r=>r.farm_id===f.id),c=rows.reduce((n,r)=>n+r.completed,0),o=rows.reduce((n,r)=>n+r.on_time,0),k=rows.filter(r=>r.birds!=null);return {f,rows,a,c,o,k};}).filter(x=>!attention||x.rows.some(attentionNeeded)).sort((a,b)=>b.a.filter(x=>x.display_status==="overdue").length-a.a.filter(x=>x.display_status==="overdue").length).map(({f,rows,a,c,o,k})=><tr key={f.id}><td><button className={styles.linkButton} onClick={()=>{setFarm(String(f.id));setShed("");setFlock("");}}>{f.name}</button></td><td>{rows.length}</td><td>{k.length?fmt(k.reduce((n,r)=>n+(r.birds??0),0)):"—"}</td><td className={styles.red}>{a.filter(x=>x.display_status==="overdue").length}</td><td>{a.filter(soon).length}</td><td>{rows.filter(r=>!r.bmp_name).length}</td><td>{c?`${fmt(100*o/c,1)}%`:"—"}</td></tr>)}</tbody></table></div></section>
+ <section className={styles.card}><div className={styles.heading}><h2>Operational activities</h2><select aria-label="Activity status" value={status} onChange={e=>setStatus(e.target.value)}><option value="all">All outstanding</option><option value="overdue">Overdue</option><option value="due">Due / in progress</option><option value="soon">Due within 7 days</option><option value="upcoming">Upcoming</option></select></div>{visible.length===0?<p>No matching outstanding activities.</p>:<div className={styles.scroll}><table><thead><tr>{["Activity","Farm / shed","Flock","Due date","Status","Action"].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{visible.map(a=><tr key={a.id}><td><b>{a.title}</b><small>{a.category} · v{a.version}</small></td><td>{a.farm_name}<small>{a.shed_name}</small></td><td>{a.flock_code}</td><td>{date(a.due_date)}</td><td><span className={styles.pill} data-status={a.display_status}>{a.display_status}</span></td><td><button disabled={saving||a.start_date>data.today} onClick={()=>review(a)}>Sign off</button></td></tr>)}</tbody></table></div>}</section>
+ <section className={styles.card}><h2>Flock performance &amp; BMP</h2><p>Latest recorded values per flock; weight comparison uses a unique exact-age published breed standard only. Missing values are shown as —.</p><div className={styles.scroll}><table><thead><tr>{["Farm / shed","Flock","Age (d)","Birds","Record date","BW g / target","BW variance","Weight date","Feed g/b/d","Daily mort %","Transfer date","Assigned BMP","Status"].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{shown.map(f=>{const m=metrics(f);return <tr key={f.id}><td>{f.farm_name}<small>{f.shed_name}</small></td><td><b>{f.flock_code}</b><small>{f.breed??"—"}</small></td><td>{fmt(f.age_days)}</td><td>{fmt(f.birds)}</td><td>{date(f.record_date)}</td><td>{fmt(f.bodyweight_g)} / {fmt(f.weight_target_g)}</td><td>{f.weight_variance_pct==null?"—":`${fmt(f.weight_variance_pct,1)}%`}</td><td>{date(f.weight_date)}</td><td>{fmt(f.feed_g,1)}</td><td>{fmt(f.mortality_pct,3)}</td><td>{date(f.transfer_date)}</td><td>{f.bmp_name?`${f.bmp_name} · v${f.bmp_version}`:"Not assigned"}</td><td><span className={styles.pill} data-status={m.over?"overdue":attentionNeeded(f)?"due":"upcoming"}>{m.over?`${m.over} overdue`:f.schedule_issue?"Schedule issue":!f.bmp_name?"No BMP":m.soon?`${m.soon} due soon`:"No urgent BMP"}</span></td></tr>;})}</tbody></table></div>{!shown.length&&<p>No matching active flocks.</p>}</section>
+ {data.issues.length>0&&<section className={styles.error}><b>Scheduling exceptions</b>{data.issues.map((i,n)=><p key={n}>{i.flock_code}: {i.message}</p>)}</section>}</>}
+ {selected&&data&&<div className={styles.overlay}><section role="dialog" aria-modal="true" aria-label="Operational sign-off" className={styles.drawer}><header><h2>Operational sign-off</h2><button disabled={saving} onClick={()=>setSelected(null)}>Close</button></header><div className={styles.form}><h3>{selected.title}</h3><p>{selected.farm_name} · {selected.shed_name} · {selected.flock_code} · BMP v{selected.version}</p><p>Due {date(selected.due_date)}</p><p>{selected.instructions}</p><label>Actual completion date<input type="date" min={selected.start_date} max={data.today} value={actual} onChange={e=>setActual(e.target.value)}/></label><label>Comments<textarea maxLength={4000} rows={4} value={comments} onChange={e=>setComments(e.target.value)}/></label><label className={styles.check}><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> I confirm this activity has been completed.</label>{signError&&<p role="alert" className={styles.error}>{signError}</p>}<button disabled={saving||!confirmed||!actual||actual<selected.start_date||actual>data.today} onClick={()=>void sign()}>{saving?"Saving…":"Complete and sign off"}</button><small>The authenticated account and completion timestamp are retained in the original BMP record.</small></div></section></div>}
+ </div></OviCoreMasterPage>;
 }

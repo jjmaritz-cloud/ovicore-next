@@ -1302,24 +1302,71 @@ def bmp_sync_layer(kind: str, flock_id: int, company_id: int,
     return bmp_activity_response(flock, current_user)
 
 
+def rearing_dashboard_flock(db, flock, farm_name, shed_name, today):
+    # Latest recorded values only; do not present placement numbers as current stock.
+    model = models.LayerRearingDailyPerformance
+    q = db.query(model).filter(model.company_id == flock.company_id,
+        model.flock_id == flock.id, model.entry_date <= today)
+    latest = q.order_by(model.entry_date.desc(), model.id.desc()).first()
+    weight = q.filter(model.avg_weight_kg.isnot(None)).order_by(model.entry_date.desc(), model.id.desc()).first()
+    bw = float(weight.avg_weight_kg) * 1000 if weight else None
+    age = (weight.entry_date - flock.hatch_date).days if weight and flock.hatch_date else None
+    # Use exact, unambiguous rearing breed standards only; no assumed mapping.
+    target = None
+    if age is not None and age >= 0 and flock.breed:
+        candidates = db.query(PerformanceStandard).filter(
+            PerformanceStandard.active == True, PerformanceStandard.species == "Chicken",
+            PerformanceStandard.breed == flock.breed, PerformanceStandard.age_day == age,
+            PerformanceStandard.phase.in_(["Rearing", "Commercial Rearing"]),
+            PerformanceStandard.module.in_(["Layers", "Commercial Rearing"]),
+            PerformanceStandard.standard_type == "Breed", PerformanceStandard.company_id.is_(None),
+            PerformanceStandard.body_weight_g > 0).all()
+        if len(candidates) == 1:
+            target = candidates[0].body_weight_g
+    closing = latest.closing_birds if latest else None
+    opening = latest.opening_birds if latest else None
+    return {"id": flock.id, "farm_id": flock.farm_id, "shed_id": flock.shed_id,
+        "farm_name": farm_name, "shed_name": shed_name, "flock_code": flock.flock_code,
+        "breed": flock.breed, "status": flock.status,
+        "bmp_name": (flock.bmp_snapshot or {}).get("name"),
+        "bmp_version": (flock.bmp_snapshot or {}).get("version"),
+        "age_days": (today - flock.hatch_date).days if flock.hatch_date else None,
+        "birds": closing, "record_date": latest.entry_date.isoformat() if latest else None,
+        "bodyweight_g": bw, "weight_date": weight.entry_date.isoformat() if weight else None,
+        "weight_target_g": target, "weight_variance_pct": round((bw / target - 1) * 100, 2) if bw is not None and target else None,
+        "feed_g": round(float(latest.feed_kg) * 2000 / (opening + closing), 2) if latest and latest.feed_kg is not None and opening is not None and closing is not None and opening + closing > 0 else None,
+        "mortality_pct": round(latest.mortality_birds / opening * 100, 3) if latest and opening and opening > 0 and latest.mortality_birds is not None else None,
+        "transfer_date": flock.planned_transfer_date.isoformat() if flock.planned_transfer_date else None,
+        "completed": 0, "on_time": 0, "schedule_issue": False}
+
+
 @app.post("/api/bmp/action-centre")
 def bmp_action_centre(company_id: int,
-        current_user: models.AppUser = Depends(get_current_user), db: Session = Depends(get_db)):
+        current_user: models.AppUser = Depends(get_current_user), db: Session = Depends(get_db), scope: str | None = None):
     # Explicit tenant context, including for global administrators. Never return cross-company tasks.
     if not current_user.is_global_admin and current_user.company_id != company_id:
         raise HTTPException(403, "Company access required")
     company = db.query(Company).filter(Company.id == company_id, Company.active == True).with_for_update().first()
     if not company:
         raise HTTPException(404, "Company unavailable")
-    today = bmp_today().isoformat()
-    items, issues = [], []
+    if scope not in (None, "rearing"):
+        raise HTTPException(422, "Unsupported dashboard scope")
+    if scope == "rearing" and not company.enable_layers:
+        raise HTTPException(403, "Layer module unavailable")
+    today_date = bmp_today()
+    today = today_date.isoformat()
+    items, issues, dashboard_farms, dashboard_flocks = [], [], [], []
     for kind, (model, production_type, farm_type) in LAYER_BMP_TYPES.items():
+        if scope and kind != scope:
+            continue
         if not getattr(company, BMP_MODULES[production_type], False):
             continue
         farms = db.query(BroilerFarm).filter(BroilerFarm.company_id == company_id,
             BroilerFarm.active == True, BroilerFarm.farm_type == farm_type).all()
         allowed = {farm.id: farm.farm_name for farm in farms
                    if access.user_has_farm_access(db, current_user, farm.id)}
+        if scope == "rearing":
+            dashboard_farms.extend({"id": k, "name": v} for k, v in allowed.items())
         if not allowed:
             continue
         sheds = {shed.id: shed.shed_name for shed in db.query(models.BroilerShed).filter(
@@ -1327,7 +1374,12 @@ def bmp_action_centre(company_id: int,
         flocks = db.query(model).filter(model.company_id == company_id,
             model.farm_id.in_(list(allowed))).order_by(model.id).with_for_update(of=model).all()
         for flock in flocks:
-            if not bmp_operational_open(flock) or not flock.bmp_snapshot:
+            if not bmp_operational_open(flock):
+                continue
+            if scope == "rearing":
+                dashboard_flocks.append(rearing_dashboard_flock(db, flock, allowed[flock.farm_id],
+                    sheds.get(flock.shed_id, "Shed unavailable"), today_date))
+            if not flock.bmp_snapshot:
                 continue
             try:
                 bmp_auto_sync(flock, current_user)
@@ -1339,15 +1391,24 @@ def bmp_action_centre(company_id: int,
             if state.get("version_id") != flock.bmp_snapshot.get("id"):
                 if not any(i["flock_code"] == flock.flock_code for i in issues):
                     issues.append({"flock_code": flock.flock_code, "message": "Valid hatch date or schedule required"})
-            for record in bmp_activity_response(flock, current_user)["records"]:
+            records = bmp_activity_response(flock, current_user)["records"]
+            if scope == "rearing":
+                completed = [r for r in records if r["display_status"] == "completed"]
+                dashboard_flocks[-1]["completed"] = len(completed)
+                dashboard_flocks[-1]["on_time"] = sum(bool(r.get("actual_date") and r["actual_date"] <= r["due_date"]) for r in completed)
+                dashboard_flocks[-1]["schedule_issue"] = state.get("version_id") != flock.bmp_snapshot.get("id") or any(i["flock_code"] == flock.flock_code for i in issues)
+            for record in records:
                 if record["display_status"] not in ("due", "overdue", "upcoming"):
                     continue
                 items.append({**record, "company_id": company_id, "flock_id": flock.id,
                     "flock_code": flock.flock_code, "kind": kind, "production_type": production_type,
-                    "farm_name": allowed[flock.farm_id], "shed_name": sheds.get(flock.shed_id, "Shed unavailable")})
+                    "farm_id": flock.farm_id, "shed_id": flock.shed_id, "farm_name": allowed[flock.farm_id], "shed_name": sheds.get(flock.shed_id, "Shed unavailable")})
     db.commit()
     items.sort(key=lambda r: (r["due_date"], r["start_date"], r["id"]))
-    return {"today": today, "items": items, "issues": issues}
+    result = {"today": today, "items": items, "issues": issues}
+    if scope == "rearing":
+        result.update(farms=dashboard_farms, flocks=dashboard_flocks)
+    return result
 
 
 @app.post("/api/bmp/layer-activities/{kind}/{flock_id}/activate")
