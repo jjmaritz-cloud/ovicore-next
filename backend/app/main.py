@@ -1323,6 +1323,14 @@ def rearing_dashboard_flock(db, flock, farm_name, shed_name, today):
             PerformanceStandard.body_weight_g > 0).all()
         if len(candidates) == 1:
             target = candidates[0].body_weight_g
+    recent = q.filter(model.entry_date >= today - timedelta(days=29)).order_by(model.entry_date.asc(), model.id.asc()).all()
+    by_date = {r.entry_date: r for r in recent}
+    trend = []
+    for day, r in by_date.items():
+        opening, closing = r.opening_birds, r.closing_birds
+        trend.append({"date": day.isoformat(), "weight": float(r.avg_weight_kg)*1000 if r.avg_weight_kg is not None else None,
+            "feed": round(float(r.feed_kg)*2000/(opening+closing), 2) if r.feed_kg is not None and opening is not None and closing is not None and opening+closing>0 else None,
+            "mortality": round(r.mortality_birds/opening*100, 3) if opening and opening>0 and r.mortality_birds is not None else None})
     closing = latest.closing_birds if latest else None
     opening = latest.opening_birds if latest else None
     return {"id": flock.id, "farm_id": flock.farm_id, "shed_id": flock.shed_id,
@@ -1331,13 +1339,52 @@ def rearing_dashboard_flock(db, flock, farm_name, shed_name, today):
         "bmp_name": (flock.bmp_snapshot or {}).get("name"),
         "bmp_version": (flock.bmp_snapshot or {}).get("version"),
         "age_days": (today - flock.hatch_date).days if flock.hatch_date else None,
-        "birds": closing, "record_date": latest.entry_date.isoformat() if latest else None,
+        "birds": closing, "record_date": latest.entry_date.isoformat() if latest else None, "trend": trend,
         "bodyweight_g": bw, "weight_date": weight.entry_date.isoformat() if weight else None,
         "weight_target_g": target, "weight_variance_pct": round((bw / target - 1) * 100, 2) if bw is not None and target else None,
         "feed_g": round(float(latest.feed_kg) * 2000 / (opening + closing), 2) if latest and latest.feed_kg is not None and opening is not None and closing is not None and opening + closing > 0 else None,
         "mortality_pct": round(latest.mortality_birds / opening * 100, 3) if latest and opening and opening > 0 and latest.mortality_birds is not None else None,
         "transfer_date": flock.planned_transfer_date.isoformat() if flock.planned_transfer_date else None,
         "completed": 0, "on_time": 0, "schedule_issue": False}
+
+
+def commercial_dashboard_flock(db, flock, farm_name, shed_name, today):
+    model = models.CommercialLayerDailyPerformance
+    q = db.query(model).filter(model.company_id == flock.company_id,
+        model.flock_id == flock.id, model.entry_date <= today)
+    latest = q.order_by(model.entry_date.desc(), model.id.desc()).first()
+    weight = q.filter(model.bodyweight_g.isnot(None)).order_by(model.entry_date.desc(), model.id.desc()).first()
+    def metrics(row):
+        opening, closing = row.opening_birds, row.closing_birds
+        eggs = row.total_eggs
+        feed = float(row.feed_kg) if row.feed_kg is not None else None
+        ew = float(row.egg_weight_g) if row.egg_weight_g is not None else None
+        mass = eggs * ew / 1000 if eggs is not None and eggs > 0 and ew is not None and ew > 0 else None
+        return {"date": row.entry_date.isoformat(), "weight": float(row.bodyweight_g) if row.bodyweight_g is not None else None,
+            "feed": feed * 1000 / closing if feed is not None and closing and closing > 0 else None,
+            "mortality": row.mortality_birds / opening * 100 if opening and opening > 0 and row.mortality_birds is not None else None,
+            "production": eggs / opening * 100 if eggs is not None and opening and opening > 0 else None,
+            "production_target": float(row.production_standard_pct) if row.production_standard_pct is not None else None,
+            "egg_weight": ew, "fcr": feed / mass if feed is not None and mass else None,
+            "water": float(row.water_litres) * 1000 / closing if row.water_litres is not None and closing and closing > 0 else None,
+            "opening": opening, "closing": closing, "eggs": eggs, "feed_kg": feed, "egg_mass_kg": mass}
+    recent = q.filter(model.entry_date >= today - timedelta(days=29)).order_by(model.entry_date.asc(), model.id.asc()).all()
+    trend = [metrics(row) for row in recent]
+    current = metrics(latest) if latest else {}
+    bw = float(weight.bodyweight_g) if weight else None
+    target = float(weight.bodyweight_standard_g) if weight and weight.bodyweight_standard_g is not None and weight.bodyweight_standard_g > 0 else None
+    return {"id": flock.id, "farm_id": flock.farm_id, "shed_id": flock.shed_id,
+        "farm_name": farm_name, "shed_name": shed_name, "flock_code": flock.flock_code, "breed": flock.breed,
+        "bmp_name": (flock.bmp_snapshot or {}).get("name"), "bmp_version": (flock.bmp_snapshot or {}).get("version"),
+        "age_days": (today - flock.hatch_date).days if flock.hatch_date else None,
+        "birds": latest.closing_birds if latest else None, "record_date": latest.entry_date.isoformat() if latest else None,
+        "bodyweight_g": bw, "weight_date": weight.entry_date.isoformat() if weight else None,
+        "weight_target_g": target, "weight_variance_pct": (bw / target - 1) * 100 if bw is not None and target else None,
+        "feed_g": current.get("feed"), "mortality_pct": current.get("mortality"),
+        "production": current.get("production"), "production_target": current.get("production_target"),
+        "egg_weight": current.get("egg_weight"), "fcr": current.get("fcr"), "water": current.get("water"),
+        "transfer_date": flock.planned_depletion_date.isoformat() if flock.planned_depletion_date else None,
+        "trend": trend, "completed": 0, "on_time": 0, "schedule_issue": False}
 
 
 @app.post("/api/bmp/action-centre")
@@ -1349,9 +1396,9 @@ def bmp_action_centre(company_id: int,
     company = db.query(Company).filter(Company.id == company_id, Company.active == True).with_for_update().first()
     if not company:
         raise HTTPException(404, "Company unavailable")
-    if scope not in (None, "rearing"):
+    if scope not in (None, "rearing", "commercial"):
         raise HTTPException(422, "Unsupported dashboard scope")
-    if scope == "rearing" and not company.enable_layers:
+    if scope in ("rearing", "commercial") and not company.enable_layers:
         raise HTTPException(403, "Layer module unavailable")
     today_date = bmp_today()
     today = today_date.isoformat()
@@ -1365,20 +1412,25 @@ def bmp_action_centre(company_id: int,
             BroilerFarm.active == True, BroilerFarm.farm_type == farm_type).all()
         allowed = {farm.id: farm.farm_name for farm in farms
                    if access.user_has_farm_access(db, current_user, farm.id)}
-        if scope == "rearing":
+        if scope in ("rearing", "commercial"):
             dashboard_farms.extend({"id": k, "name": v} for k, v in allowed.items())
         if not allowed:
             continue
         sheds = {shed.id: shed.shed_name for shed in db.query(models.BroilerShed).filter(
             models.BroilerShed.company_id == company_id, models.BroilerShed.farm_id.in_(list(allowed))).all()}
+        housing = {shed.id: shed.housing_system for shed in db.query(models.BroilerShed).filter(
+            models.BroilerShed.company_id == company_id, models.BroilerShed.farm_id.in_(list(allowed))).all()} if scope == "commercial" else {}
         flocks = db.query(model).filter(model.company_id == company_id,
             model.farm_id.in_(list(allowed))).order_by(model.id).with_for_update(of=model).all()
         for flock in flocks:
             if not bmp_operational_open(flock):
                 continue
-            if scope == "rearing":
-                dashboard_flocks.append(rearing_dashboard_flock(db, flock, allowed[flock.farm_id],
+            if scope in ("rearing", "commercial"):
+                builder = rearing_dashboard_flock if kind == "rearing" else commercial_dashboard_flock
+                dashboard_flocks.append(builder(db, flock, allowed[flock.farm_id],
                     sheds.get(flock.shed_id, "Shed unavailable"), today_date))
+            if scope == "commercial":
+                dashboard_flocks[-1]["housing_system"] = housing.get(flock.shed_id)
             if not flock.bmp_snapshot:
                 continue
             try:
@@ -1392,8 +1444,9 @@ def bmp_action_centre(company_id: int,
                 if not any(i["flock_code"] == flock.flock_code for i in issues):
                     issues.append({"flock_code": flock.flock_code, "message": "Valid hatch date or schedule required"})
             records = bmp_activity_response(flock, current_user)["records"]
-            if scope == "rearing":
+            if scope in ("rearing", "commercial"):
                 completed = [r for r in records if r["display_status"] == "completed"]
+                dashboard_flocks[-1]["completion_history"] = [{"title": r.get("title"), "due_date": r.get("due_date"), "actual_date": r.get("actual_date"), "signed_at": r.get("signed_at"), "version": r.get("version")} for r in completed]
                 dashboard_flocks[-1]["completed"] = len(completed)
                 dashboard_flocks[-1]["on_time"] = sum(bool(r.get("actual_date") and r["actual_date"] <= r["due_date"]) for r in completed)
                 dashboard_flocks[-1]["schedule_issue"] = state.get("version_id") != flock.bmp_snapshot.get("id") or any(i["flock_code"] == flock.flock_code for i in issues)
@@ -1406,7 +1459,7 @@ def bmp_action_centre(company_id: int,
     db.commit()
     items.sort(key=lambda r: (r["due_date"], r["start_date"], r["id"]))
     result = {"today": today, "items": items, "issues": issues}
-    if scope == "rearing":
+    if scope in ("rearing", "commercial"):
         result.update(farms=dashboard_farms, flocks=dashboard_flocks)
     return result
 

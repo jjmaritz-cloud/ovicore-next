@@ -199,8 +199,15 @@ export default function OviCoreSidebar({
     [currentUser]
   );
 
+  const contextualMenu = useMemo<SidebarMenuConfig>(() => {
+    if (menu.module !== "layers") return menu;
+    const section = pathname === "/layers/rearing" || pathname.startsWith("/layers/rearing/") ? "Commercial Rearing" : pathname === "/layers/commercial" || pathname.startsWith("/layers/commercial/") ? "Commercial Layers" : null;
+    const common: SidebarMenuSection = { title: "Navigation", items: [{label: "Module Selector", href: "/home"}, {label: "Egg Production", href: "/layers"}] };
+    if (!section) return {...menu, sections: [common]};
+    return {...menu, subtitle: section, sections: [common, ...menu.sections.filter(s => s.title === section).map(s => ({...s, items: s.items.map(i => ({...i, label: i.href === "/layers/rearing" || i.href === "/layers/commercial" ? "Overview" : i.label === "Rearing Flocks" || i.label === "Layer Flocks" ? "Flock Register" : i.label}))}))]};
+  }, [menu, pathname]);
   const visibleSections = useMemo(() => {
-    return menu.sections
+    return contextualMenu.sections
       .filter((section) =>
         isSectionVisible(
           section,
@@ -218,7 +225,7 @@ export default function OviCoreSidebar({
         ),
       }));
   }, [
-    menu.sections,
+    contextualMenu.sections,
     role,
   ]);
 
@@ -741,7 +748,7 @@ export default function OviCoreSidebar({
                   styles.brandSubtitle
                 }
               >
-                {menu.subtitle}
+                {contextualMenu.subtitle}
               </div>
             </div>
           </div>
