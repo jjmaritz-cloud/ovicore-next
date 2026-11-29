@@ -82,9 +82,38 @@ export default function OviCoreFlockForm({companyId,onClose,onCreated}:{companyI
 }
 
 export function OviCoreFlockProfile({companyId,planId,onClose,summary}:{companyId:number;planId:number;onClose:()=>void;summary?:Record<string,string|number|null>}) {
+  type Value=string|number|null|undefined;
   const dialog=useRef<HTMLDialogElement>(null);
-  const [details,setDetails]=useState<Record<string,string|number>|null>(null),[error,setError]=useState("");
-  useEffect(()=>{dialog.current?.showModal();let live=true;request(`/api/broilers/flock-creation/${planId}/profile?company_id=${companyId}`).then(r=>{if(live)setDetails(r.details)}).catch(e=>{if(live)setError(e.message)});return()=>{live=false};},[companyId,planId]);
-  const labels:Record<string,string>={breed:"Breed / strain",hatch_date:"Hatch date",sex:"Sex",production_system:"Production system",parent_flock_reference:"Parent flock reference",hatchery_batch:"Hatchery batch",expected_arrival_weight_g:"Expected arrival weight (g)",customer_reference:"Customer flock reference",special_requirements:"Special flock requirements",feed_mill_name_at_creation:"Feed mill at creation",technical_notes:"Technical notes",veterinarian_name_at_creation:"Veterinarian at creation",hatchery_name_at_creation:"Hatchery / chick supplier at creation",nutritionist_name_at_creation:"Nutritionist at creation",technical_advisor_name_at_creation:"Technical advisor at creation",processor_name_at_creation:"Processor / customer at creation",standard_name_at_creation:"Performance standard at creation",feeding_program_name_at_creation:"Feeding programme at creation",bmp_name_at_creation:"BMP at creation"};
-  return <dialog ref={dialog} className={styles.dialog} onCancel={e=>{e.preventDefault();onClose();}} aria-labelledby="flock-profile-title"><header className={styles.header}><div><small>OVICORE · BROILER PRODUCTION</small><h2 id="flock-profile-title">Flock details</h2></div><button type="button" onClick={onClose} aria-label="Close">×</button></header><div className={styles.body}>{summary&&<><h3>Cycle details</h3><div className={styles.grid}>{Object.entries(summary).map(([key,value])=><label key={key}>{key}<span style={{fontWeight:400}}>{value??"—"}</span></label>)}</div><h3>Saved flock profile</h3></>}{error?<p role="alert" className={styles.error}>{error}</p>:details===null?<p>Loading flock details…</p>:Object.keys(details).length===0?<p>No additional profile information has been recorded for this flock.</p>:<div className={styles.grid}>{Object.entries(labels).map(([key,label])=><label key={key}>{label}<span style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",fontWeight:400}}>{details[key]??"—"}</span></label>)}</div>}</div><footer className={styles.footer}><button type="button" onClick={onClose}>Close</button></footer></dialog>;
+  const [tab,setTab]=useState(0);
+  const [details,setDetails]=useState<Record<string,unknown>|null>(null),[error,setError]=useState("");
+  useEffect(()=>{if(!dialog.current?.open)dialog.current?.showModal();},[]);
+  useEffect(()=>{let live=true;setDetails(null);setError("");setTab(0);request(`/api/broilers/flock-creation/${planId}/profile?company_id=${companyId}`).then(r=>{if(live)setDetails(r.details??{})}).catch(e=>{if(live)setError(e.message)});return()=>{live=false};},[companyId,planId]);
+  const value=(key:string):Value=>{const v=details?.[key];return typeof v==="string"||typeof v==="number"?v:undefined;};
+  const display=(label:string,v:Value)=>{
+    if(v===null||v===undefined||v==="")return "Not recorded";
+    if(typeof v==="number")return v.toLocaleString("en-AU",{maximumFractionDigits:4});
+    if(/date/i.test(label)){const iso=v.match(/^(\d{4})-(\d{2})-(\d{2})$/);if(iso)return `${iso[3]}/${iso[2]}/${iso[1]}`;if(/^\d{2}-\d{2}-\d{4}$/.test(v))return v.replace(/-/g,"/");}
+    return v;
+  };
+  const fields=(items:[string,Value][]) => <div className={styles.grid}>{items.map(([label,v])=><label key={label}>{label}<input readOnly value={display(label,v)}/></label>)}</div>;
+  const notes=(label:string,v:Value)=><label>{label}<textarea readOnly rows={4} style={{background:"#edf2ef"}} value={display(label,v)}/></label>;
+  const profileFields=(items:[string,string][])=>fields(items.map(([label,key])=>[label,value(key)]));
+  const profileState=error?<p role="alert" className={styles.error}>{error}</p>:details===null?<p role="status">Loading flock details…</p>:Object.keys(details).length===0?<p className={styles.hint}>No additional profile information has been recorded for this flock.</p>:null;
+  return <dialog ref={dialog} className={styles.dialog} style={{position:"fixed",top:"50%",left:"50%",right:"auto",bottom:"auto",margin:0,transform:"translate(-50%, -50%)",height:"760px",minHeight:"0",maxHeight:"calc(100vh - 32px)",overflow:"hidden",boxSizing:"border-box"}} onCancel={e=>{e.preventDefault();onClose();}} aria-labelledby="flock-profile-title">
+    <div style={{display:"flex",flexDirection:"column",height:"100%",maxHeight:"100%",minHeight:0}}>
+      <header className={styles.header} style={{flexShrink:0}}><div><small>OVICORE · BROILER PRODUCTION</small><h2 id="flock-profile-title">Flock details</h2></div><button type="button" onClick={onClose} aria-label="Close">×</button></header>
+      <div className={styles.body} style={{display:"flex",flexDirection:"column",flex:"1 1 0",minHeight:0,overflow:"hidden",boxSizing:"border-box"}}>
+        <div className={styles.context} style={{flexShrink:0}}><strong>{summary?.["Cycle code"]??"Flock"}</strong><span>{summary?.Status??"Not recorded"}</span></div>
+        <nav className={styles.tabs} style={{flexShrink:0}} aria-label="Flock details sections">{["Placement","Flock details","Technical & suppliers","Programmes"].map((label,i)=><button key={label} type="button" aria-pressed={tab===i} onClick={()=>setTab(i)}>{label}</button>)}</nav>
+        <div key={tab} style={{flex:"1 1 0",minHeight:0,overflowY:"auto",scrollbarGutter:"stable",paddingRight:4}}>
+          {tab===0&&<div className={styles.panel}><h3>Flock identity</h3>{fields(["Farm","Shed","Cycle code","Placement date"].map(label=>[label,summary?.[label]]))}<h3>Placement & planning targets</h3>{fields(["Planned birds","Required chicks","Processing date","Grow-out days","Target density (kg/m²)","Target liveweight (kg)","Chick allowance (%)","Shed floor area (m²)","Calculated capacity","Planned density (kg/m²)"].map(label=>[label,summary?.[label]]))}{notes("Planning notes",summary?.Notes)}</div>}
+          {tab===1&&<div className={styles.panel}><h3>Biological details & traceability</h3>{profileState}{details!==null&&!error&&<>{profileFields([["Breed / strain","breed"],["Parent flock reference","parent_flock_reference"],["Hatchery batch number","hatchery_batch"],["Customer flock reference","customer_reference"],["Hatch date","hatch_date"],["Expected arrival weight (g)","expected_arrival_weight_g"],["Sex","sex"],["Production system","production_system"]])}{notes("Special flock requirements",value("special_requirements"))}</>}</div>}
+          {tab===2&&<div className={styles.panel}><h3>Technical & supplier details</h3>{profileState}{details!==null&&!error&&<>{profileFields([["Feed mill at creation","feed_mill_name_at_creation"],...contactRoles.map(([role,label]):[string,string]=>[`${label} at creation`,`${role}_name_at_creation`])])}{notes("Technical notes",value("technical_notes"))}</>}</div>}
+          {tab===3&&<div className={styles.panel}><h3>Production standards & programmes</h3>{profileState}{details!==null&&!error&&profileFields([["Performance standard at creation","standard_name_at_creation"],["Feeding programme at creation","feeding_program_name_at_creation"],["BMP at creation","bmp_name_at_creation"]])}<p className={styles.hint}>These are saved creation-time references, not a live programme assignment or completion record.</p></div>}
+        </div>
+        <p className={styles.hint} style={{flexShrink:0}}>Read-only view of register values and saved flock profile. Missing values are not estimated.</p>
+      </div>
+      <footer className={styles.footer} style={{flexShrink:0}}><button type="button" className={styles.primary} onClick={onClose}>Close</button></footer>
+    </div>
+  </dialog>;
 }

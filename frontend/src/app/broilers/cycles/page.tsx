@@ -37,6 +37,9 @@ type BroilerCycleRow = {
   targetDensityKgM2: number | null;
   targetLwKg: number | null;
   plannedKgM2: number | null;
+  chickAllowancePct: number | null;
+  floorAreaM2: number | null;
+  calculatedCapacity: number | null;
   growoutDays: number | null;
 
   reviewFlag: string;
@@ -265,6 +268,9 @@ export default function BroilerCycleRegisterPage() {
         targetDensityKgM2: row.target_density_kg_m2,
         targetLwKg: row.target_lw_kg,
         plannedKgM2: row.planned_kg_m2,
+        chickAllowancePct: row.chick_allowance_pct ?? null,
+        floorAreaM2: row.floor_area_m2 ?? null,
+        calculatedCapacity: row.calculated_capacity_birds ?? null,
         growoutDays: row.growout_days,
 
         reviewFlag: row.review_flag,
@@ -740,7 +746,7 @@ export default function BroilerCycleRegisterPage() {
             .cycles-resize-handle:focus-visible span { background: #4d7e68; }
           `}</style>
         </section>
-      {profilePlanId!==null && activeCompanyId && <OviCoreFlockProfile companyId={activeCompanyId} planId={profilePlanId} summary={(()=>{const row=rows.find(r=>r.id===profilePlanId);return row?{"Farm":row.farmName,"Shed":row.shedName,"Cycle code":row.cycleCode,"Placement date":row.placementDate,"Processing date":row.processingDate,"Planned birds":row.plannedBirds,"Required chicks":row.requiredChicks,"Target density (kg/m²)":row.targetDensityKgM2,"Target liveweight (kg)":row.targetLwKg,"Grow-out days":row.growoutDays,"Status":row.status,"Notes":row.notes}:undefined})()} onClose={()=>setProfilePlanId(null)}/>}
+      {profilePlanId!==null && activeCompanyId && <OviCoreFlockProfile companyId={activeCompanyId} planId={profilePlanId} summary={(()=>{const row=rows.find(r=>r.id===profilePlanId);return row?{"Farm":row.farmName,"Shed":row.shedName,"Cycle code":row.cycleCode,"Placement date":row.placementDate,"Processing date":row.processingDate,"Planned birds":row.plannedBirds,"Required chicks":row.requiredChicks,"Target density (kg/m²)":row.targetDensityKgM2,"Target liveweight (kg)":row.targetLwKg,"Grow-out days":row.growoutDays,"Chick allowance (%)":row.chickAllowancePct,"Shed floor area (m²)":row.floorAreaM2,"Calculated capacity":row.calculatedCapacity,"Planned density (kg/m²)":row.plannedKgM2,"Status":row.status,"Notes":row.notes}:undefined})()} onClose={()=>setProfilePlanId(null)}/>}
       {newFlockOpen && activeCompanyId && <OviCoreFlockForm companyId={activeCompanyId} onClose={()=>setNewFlockOpen(false)} onCreated={fetchRows}/> }
     </OviCoreMasterPage>
   );
