@@ -1,5 +1,6 @@
 "use client";
 
+import LayerFlockDetails from "@/components/flocks/LayerFlockDetails";
 import LayerFlockCreateForm from "@/components/flocks/LayerFlockCreateForm";
 import LayerBMPAssignment from "@/components/ovicore/LayerBMPAssignment";
 import OviCoreMasterPage from "@/components/ovicore/OviCoreMasterPage";
@@ -278,6 +279,8 @@ function LayerRearingFlockRegisterContent() {
     searchParams,
   ]);
 
+  const [detailTarget,setDetailTarget]=useState<LayerRearingFlockRow|null>(null);
+  const [detailSelected,setDetailSelected]=useState<LayerRearingFlockRow|null>(null);
   const [bmpTarget, setBmpTarget] = useState<LayerRearingFlockRow | null>(null);
   const [rows, setRows] = useState<LayerRearingFlockRow[]>([]);
   const [rearingShedOptions, setRearingShedOptions] = useState<ShedOption[]>([]);
@@ -849,6 +852,7 @@ function LayerRearingFlockRegisterContent() {
     [],
   );
 
+  useEffect(()=>{setDetailTarget(null);setDetailSelected(null);},[activeCompanyId,rows]);
   const [createInitial,setCreateInitial]=useState<Record<string,string>|null>(null);
   const addNewFlock=()=>{if(!activeCompanyId||dirtyCount){alert("Select a company and save pending edits first.");return;}setCreateInitial({});};
   const duplicateSelected=()=>{const selected=gridRef.current?.api.getSelectedRows()[0];if(!selected||!activeCompanyId||dirtyCount){alert("Select a flock and save pending edits first.");return;}setCreateInitial({farm:String(selected.farmId),shed:String(selected.shedId),code:`${selected.flockCode}-COPY`,breed:selected.breed||"",notes:selected.notes||"",destinationFarm:String(selected.destinationFarmId??""),destinationShed:String(selected.destinationShedId??""),});};
@@ -1246,6 +1250,7 @@ function LayerRearingFlockRegisterContent() {
               New rearing flock
             </button>
 
+            <button type="button" className="ovicore-btn" disabled={!detailSelected || detailSelected.companyId !== activeCompanyId || loading || saving || dirtyCount > 0} onClick={() => { const row = gridRef.current?.api.getSelectedRows()[0]; if(row && row.companyId === activeCompanyId && !dirtyCount) setDetailTarget({...row}); }}>Flock details</button>
             {currentUser && <button
               type="button" className="ovicore-btn" disabled={saving || dirtyCount > 0}
               onClick={() => { const row = gridRef.current?.api.getSelectedRows()[0]; if (!row) { alert("Select a flock first."); return; } setBmpTarget(row); }}>
@@ -1354,6 +1359,7 @@ function LayerRearingFlockRegisterContent() {
             }}
             onSelectionChanged={(event) => {
               setSelectedFlock(event.api.getSelectedRows()[0] ?? null);
+              setDetailSelected(event.api.getSelectedRows()[0] ?? null);
             }}
             rowHeight={38}
             headerHeight={38}
@@ -1418,6 +1424,7 @@ function LayerRearingFlockRegisterContent() {
           </div>
         </div>
       )}
+      {detailTarget && detailTarget.companyId === activeCompanyId && !loading && <LayerFlockDetails kind="rearing" row={detailTarget} onClose={()=>setDetailTarget(null)} />}
       {createInitial!==null && activeCompanyId && <LayerFlockCreateForm companyId={activeCompanyId} kind="rearing" sheds={rearingShedOptions} destinations={destinationShedOptions} initial={createInitial} canAssign={!!(currentUser?.is_global_admin||currentUser?.is_company_admin)} onClose={()=>setCreateInitial(null)} onCreated={fetchRows}/>}
     </OviCoreMasterPage>
   );
