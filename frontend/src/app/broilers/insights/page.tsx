@@ -213,7 +213,7 @@ export default function BroilerPerformanceWorkspacePage() {
     expanded={isExpanded} daily={showDaily} compare={mode === "compare"}
   />;
 
-  return <OviCoreMasterPage module="broilers" eyebrow="OviCore Broiler Production" title="Broiler Performance" description="Actual versus standard." actions={[{ label: "Refresh", type: "refresh", onClick: () => void loadData() }]}>
+  return <OviCoreMasterPage module="broilers" eyebrow="OviCore Broiler Production" title="Broiler Performance" description="Actual versus standard." actions={[{ label: "Comparison workspace", href: `/broilers/performance${companyId ? `?company_id=${companyId}` : ""}` }, { label: "Refresh", type: "refresh", onClick: () => void loadData() }]}>
     <div className="broiler-performance">
     <section className="bp-card bp-selectors"><div className="bp-three">
       <label>Farm<select value={effectiveFarm} onChange={e => { setFarm(e.target.value); setShed(""); setPrimaryId(""); setCompareIds([]); }}>{farms.map(n => <option key={n}>{n}</option>)}</select></label>

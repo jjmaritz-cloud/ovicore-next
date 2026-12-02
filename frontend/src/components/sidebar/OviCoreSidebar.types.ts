@@ -19,6 +19,7 @@ export type SidebarMenuItem = {
   label: string;
   href: string;
   badge?: string;
+  activePaths?: string[];
   allowedRoles?: OviCoreUserRole[];
 };
 

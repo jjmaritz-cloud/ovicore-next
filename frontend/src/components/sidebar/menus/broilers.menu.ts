@@ -31,7 +31,7 @@ export const broilersMenu: SidebarMenuConfig = {
         },
         {
           label: "Daily Data Entry",
-          href: "/broilers/performance",
+          href: "/broilers/daily-entry",
         },
         {
           label: "Paper Capture",
@@ -40,6 +40,7 @@ export const broilersMenu: SidebarMenuConfig = {
         {
           label: "Performance",
           href: "/broilers/insights",
+          activePaths: ["/broilers/performance"],
         },
         {
           label: "Intelligence",

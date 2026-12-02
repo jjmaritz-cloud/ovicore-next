@@ -779,9 +779,10 @@ export default function BroilerPerformanceWorkspacePage() {
     <OviCoreMasterPage
       module="broilers"
       eyebrow="OviCore Broiler Production"
-      title="Broiler Performance"
+      title="Broiler Performance Comparison"
       description="Actual-versus-standard flock performance across bodyweight, mortality, feed, water and estimated FCR."
       actions={[
+        { label: "Full Performance", href: `/broilers/insights${companyId ? `?company_id=${companyId}` : ""}` },
         { label: "Broiler Overview", href: `/broilers${companyId ? `?company_id=${companyId}` : ""}`, type: "home" },
         { label: "Refresh", onClick: () => void loadData(), type: "refresh" },
       ]}

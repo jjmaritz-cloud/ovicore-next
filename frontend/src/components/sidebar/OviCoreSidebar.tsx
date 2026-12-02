@@ -203,7 +203,7 @@ export default function OviCoreSidebar({
     if (menu.module !== "layers") return menu;
     const section = pathname === "/layers/rearing" || pathname.startsWith("/layers/rearing/") ? "Commercial Rearing" : pathname === "/layers/commercial" || pathname.startsWith("/layers/commercial/") ? "Commercial Layers" : null;
     const common: SidebarMenuSection = { title: "Navigation", items: [{label: "Module Selector", href: "/home"}, {label: "Egg Production", href: "/layers"}] };
-    if (!section) return {...menu, sections: [common]};
+    if (!section) return {...menu, sections: [common, { title: "Workstreams", items: menu.sections.filter(s => s.title === "Commercial Rearing" || s.title === "Commercial Layers").flatMap(s => s.items.slice(0, 1).map(i => ({...i, label: s.title}))) }]};
     return {...menu, subtitle: section, sections: [common, ...menu.sections.filter(s => s.title === section).map(s => ({...s, items: s.items.map(i => ({...i, label: i.href === "/layers/rearing" || i.href === "/layers/commercial" ? "Overview" : i.label === "Rearing Flocks" || i.label === "Layer Flocks" ? "Flock Register" : i.label}))}))]};
   }, [menu, pathname]);
   const visibleSections = useMemo(() => {
@@ -240,7 +240,7 @@ export default function OviCoreSidebar({
           isRouteMatch(
             pathname,
             item.href
-          )
+          ) || (item.activePaths ?? []).some(href => isRouteMatch(pathname, href))
         )
         .sort(
           (left, right) =>
@@ -646,6 +646,7 @@ export default function OviCoreSidebar({
     <>
       <aside
         ref={sidebarRef}
+        data-ovicore-sidebar-expanded={!collapsed ? "true" : "false"}
         onClick={collapsed ? () => setCollapsed(false) : undefined}
         className={[
           styles.sidebar,

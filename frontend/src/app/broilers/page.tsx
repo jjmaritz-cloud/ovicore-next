@@ -843,7 +843,7 @@ export default function BroilerHomePage() {
       )}
 
       <section className="bf-quick-actions">
-        <a href="/broilers/performance">
+        <a href={`/broilers/daily-entry${activeCompanyId ? `?company_id=${activeCompanyId}` : ""}`}>
           <span>Daily Data Entry</span>
           <small>Update today's shed data</small>
         </a>

@@ -3,21 +3,23 @@
 import OviCoreMasterPage from "@/components/ovicore/OviCoreMasterPage";
 
 import Link from "next/link";
+import { Suspense } from "react";
+import { useSearchParams } from "next/navigation";
 
 
 const workstreams = [
   {
     eyebrow: "Pullet Development",
-    title: "Layer Rearing",
+    title: "Commercial Rearing",
     description:
       "Manage placements, growth, bodyweight, uniformity, mortality, feed use and transfer readiness.",
     href: "/layers/rearing",
-    status: "Foundation",
+    status: "Available",
     items: [
       "Rearing flock register",
       "Daily entry",
-      "Performance",
-      "Transfer readiness",
+      "Mortality insights",
+      "Flock transfers",
     ],
   },
   {
@@ -26,7 +28,7 @@ const workstreams = [
     description:
       "Manage housed flocks, daily egg production, feed intake, mortality, egg quality and performance.",
     href: "/layers/commercial",
-    status: "Planned",
+    status: "Available",
     items: [
       "Layer flock register",
       "Daily House Card",
@@ -39,13 +41,11 @@ const workstreams = [
     title: "Pullet Transfers",
     description:
       "Connect rearing flocks to destination layer sheds and preserve the complete flock lifecycle.",
-    href: "/layers/transfers",
-    status: "Planned",
+    href: "/layers/rearing/flocks",
+    status: "Via flock register",
     items: [
-      "Planned transfers",
-      "Transfer readiness",
-      "Completed transfers",
-      "Source-to-destination history",
+      "Actual transfer",
+      "Receiving layer flock",
     ],
   },
   {
@@ -53,7 +53,7 @@ const workstreams = [
     title: "Shed Turnaround",
     description:
       "Track depletion, cleaning, vacancy periods and the next planned layer placement.",
-    href: "/layers/shed-turnaround",
+    href: null,
     status: "Planned",
     items: [
       "Planned depletion",
@@ -64,7 +64,10 @@ const workstreams = [
   },
 ];
 
-export default function LayersHomePage() {
+function LayersHomePage() {
+  const params = useSearchParams();
+  const id = Number(params.get("company_id"));
+  const companyQuery = Number.isInteger(id) && id > 0 ? `?company_id=${id}` : "";
   return (
     <OviCoreMasterPage module="layers"
           eyebrow="OviCore Egg Production"
@@ -81,12 +84,10 @@ export default function LayersHomePage() {
 
         <section className="layer-intro">
           <div>
-            <p className="layer-eyebrow">Development Foundation</p>
+            <p className="layer-eyebrow">Production Workstreams</p>
             <h2>Build the flock lifecycle once, then connect every stage.</h2>
             <p>
-              OviCore will carry each commercial layer flock from placement in
-              rear, through transfer, into egg production and eventual
-              depletion. The first build focus is Layer Rearing.
+              Manage commercial pullet rearing and layer production in their dedicated workspaces. Record actual pullet transfers through the rearing flock register.
             </p>
           </div>
 
@@ -97,33 +98,7 @@ export default function LayersHomePage() {
             <b>→</b>
             <span>Commercial Layers</span>
             <b>→</b>
-            <span>Grading later</span>
-          </div>
-        </section>
-
-        <section className="layer-kpi-grid">
-          <div>
-            <span>Active Rearing Flocks</span>
-            <strong>0</strong>
-            <p>Will populate from the rearing flock register.</p>
-          </div>
-
-          <div>
-            <span>Birds in Rear</span>
-            <strong>0</strong>
-            <p>Current closing birds across active pullet flocks.</p>
-          </div>
-
-          <div>
-            <span>Active Layer Flocks</span>
-            <strong>0</strong>
-            <p>Commercial laying flocks currently housed.</p>
-          </div>
-
-          <div>
-            <span>Transfers Due</span>
-            <strong>0</strong>
-            <p>Planned pullet transfers requiring preparation.</p>
+            <span>Grading</span>
           </div>
         </section>
 
@@ -149,25 +124,12 @@ export default function LayersHomePage() {
                 ))}
               </div>
 
-              <Link href={workstream.href} className="layer-card-link">
-                Open workstream
+              {workstream.href ? <Link href={`${workstream.href}${companyQuery}`} className="layer-card-link" style={{color:"#0c7049",textDecoration:"none",fontWeight:800}}>
+                {workstream.status === "Via flock register" ? "Open rearing flock register" : "Open workstream"}
                 <span aria-hidden="true">→</span>
-              </Link>
+              </Link> : <span className="layer-card-link" style={{color:"#71847c"}}>Not yet available</span>}
             </article>
           ))}
-        </section>
-
-        <section className="layer-next-step">
-          <div>
-            <p className="layer-eyebrow">Current Development Step</p>
-            <h3>Layer Rearing foundation</h3>
-            <p>
-              Next we create the rearing landing page and flock register, then
-              connect the first daily-entry workflow.
-            </p>
-          </div>
-
-          <Link href="/layers/rearing">Open Layer Rearing</Link>
         </section>
 
         <style jsx>{`
@@ -426,3 +388,5 @@ export default function LayersHomePage() {
       </OviCoreMasterPage>
   );
 }
+
+export default function Page() { return <Suspense fallback={null}><LayersHomePage /></Suspense>; }

@@ -9064,3 +9064,14 @@ body:has(.daily-house-card)
   }
 }
 
+
+
+/* Desktop shared shell: expanded navigation reserves its actual width.
+   Narrow screens retain the overlay behaviour. */
+@media (min-width: 1024px) {
+  body .ovicore-app-shell:has(> [data-ovicore-sidebar-expanded="true"]) > .ovicore-app-main {
+    margin-left: 260px !important;
+    width: calc(100% - 260px) !important;
+    min-width: 0;
+  }
+}
