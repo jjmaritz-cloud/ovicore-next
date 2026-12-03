@@ -25,6 +25,7 @@ import {
   Network,
   PackageCheck,
   Search,
+  LogOut,
   ShieldCheck,
   Sprout,
   Users,
@@ -424,6 +425,42 @@ function ModuleCardView({
 }
 
 export default function HomePage() {
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutError, setLogoutError] = useState("");
+
+  async function logout() {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    setLogoutError("");
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 15000);
+    try {
+      const response = await fetch("/api/auth/logout", {
+        method: "POST",
+        credentials: "include",
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (!response.ok && response.status !== 401) {
+        throw new Error("Logout failed");
+      }
+      // Clear remembered identity and selections, not offline production drafts.
+      for (const key of [
+        "ovicore_selected_company_id", "ovicore_selected_farm_id",
+        "ovicore_selected_shed_id", "ovicore_selected_flock_id",
+        "ovicore_mobile_cached_user", "ovicore_mobile_selected_plan_id",
+        "ovicore_mobile_selected_module",
+      ]) window.localStorage.removeItem(key);
+      window.sessionStorage.removeItem("ovicore_logout_message");
+      window.location.replace("/login");
+    } catch {
+      setLogoutError("Could not confirm logout. Check your connection and try again.");
+      setLoggingOut(false);
+    } finally {
+      window.clearTimeout(timeout);
+    }
+  }
+
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notificationFilter, setNotificationFilter] = useState<"all" | NotificationKind>("all");
   const [showAllNotifications, setShowAllNotifications] = useState(false);
@@ -531,6 +568,7 @@ export default function HomePage() {
             </p>
           </div>
 
+          <div className="home-header-actions">
           <label className="home-module-search">
             <Search size={18} aria-hidden="true" />
             <input
@@ -551,6 +589,12 @@ export default function HomePage() {
               </button>
             )}
           </label>
+          <button type="button" className="home-logout-button" onClick={logout} disabled={loggingOut} aria-busy={loggingOut}>
+            <LogOut size={18} aria-hidden="true" />
+            {loggingOut ? "Logging out…" : "Logout"}
+          </button>
+          {logoutError && <p className="home-logout-error" role="alert">{logoutError}</p>}
+          </div>
         </header>
 
         <nav
@@ -763,6 +807,15 @@ export default function HomePage() {
 
 
       <style jsx global>{`
+        .home-header-actions { display:flex; align-items:center; justify-content:flex-end; gap:12px; flex-wrap:wrap; min-width:0; }
+        .home-header-actions .home-module-search { flex:1 1 220px; min-width:0; width:auto; max-width:420px; }
+        .home-logout-button { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:46px; padding:0 16px; border:1px solid rgba(255,255,255,.55); border-radius:13px; background:#fff; color:#075b49; font-size:14px; font-weight:800; white-space:nowrap; cursor:pointer; }
+        .home-logout-button:hover:not(:disabled) { background:#e7f7ef; }
+        .home-logout-button:focus-visible { outline:3px solid #f8ce78; outline-offset:3px; }
+        .home-logout-button:disabled { opacity:.75; cursor:wait; }
+        .home-logout-error { flex-basis:100%; color:#fff; background:#852727; padding:8px 12px; border-radius:8px; font-size:13px; margin:0; }
+        @media (max-width:900px) { .home-header-actions { justify-content:flex-start; } .home-header-actions .home-module-search { max-width:none; } }
+        @media (max-width:480px) { .home-header-actions .home-module-search { flex-basis:100%; } .home-logout-button { margin-left:auto; } }
         /* In-flow notifications accordion: intentionally not a flyout or overlay. */
         .home-notifications { width: 100%; margin: 13px 0 19px; }
         .home-notification-banner { display: flex; align-items: center; gap: 16px; width: 100%; min-height: 66px; border-radius: 16px; padding: 11px 16px; border: 2px solid #e7ac37; background: linear-gradient(105deg,#a42714,#dc3c20 55%,#b52719); color: white; box-shadow: 0 5px 17px rgba(154,46,29,.16); text-align: left; cursor: pointer; }
