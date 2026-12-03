@@ -5283,6 +5283,9 @@ def create_layer_rearing_flock(
     current_user: models.AppUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    if not (current_user.is_global_admin or current_user.is_company_admin):
+        raise HTTPException(403, "Administrator access required for flock management")
+
     resolved_company_id = resolve_company_id(
         current_user,
         payload.company_id,
@@ -5377,6 +5380,9 @@ def create_layer_rearing_flock_new_row(
     current_user: models.AppUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    if not (current_user.is_global_admin or current_user.is_company_admin):
+        raise HTTPException(403, "Administrator access required for flock management")
+
     resolved_company_id = resolve_company_id(
         current_user,
         company_id,
@@ -5716,6 +5722,9 @@ def delete_layer_rearing_flock(
     current_user: models.AppUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    if not (current_user.is_global_admin or current_user.is_company_admin):
+        raise HTTPException(403, "Administrator access required for flock management")
+
     flock = _get_layer_rearing_flock(db, flock_id)
 
     if not (
@@ -7224,6 +7233,9 @@ def create_commercial_layer_flock_new_row(
     ),
     db: Session = Depends(get_db),
 ):
+    if not (current_user.is_global_admin or current_user.is_company_admin):
+        raise HTTPException(403, "Administrator access required for flock management")
+
     resolved_company_id = resolve_company_id(
         current_user,
         company_id,
@@ -7348,6 +7360,9 @@ def create_commercial_layer_flock(
     ),
     db: Session = Depends(get_db),
 ):
+    if not (current_user.is_global_admin or current_user.is_company_admin):
+        raise HTTPException(403, "Administrator access required for flock management")
+
     resolved_company_id = resolve_company_id(
         current_user,
         payload.company_id,
@@ -7614,6 +7629,9 @@ def delete_commercial_layer_flock(
     ),
     db: Session = Depends(get_db),
 ):
+    if not (current_user.is_global_admin or current_user.is_company_admin):
+        raise HTTPException(403, "Administrator access required for flock management")
+
     flock = _get_commercial_layer_flock(
         db,
         flock_id,
@@ -8374,6 +8392,9 @@ def transfer_layer_rearing_flock(
     current_user: models.AppUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    if not (current_user.is_global_admin or current_user.is_company_admin):
+        raise HTTPException(403, "Administrator access required for flock management")
+
     flock = _get_layer_rearing_flock(db, flock_id)
 
     if (

@@ -494,7 +494,7 @@ function CommercialLayerFlockRegisterContent() {
 
               return true;
             },
-            cellClass: "editable-cell identity-cell",
+            cellClass: "identity-cell",
           },
           {
             field: "shedName",
@@ -533,7 +533,7 @@ function CommercialLayerFlockRegisterContent() {
 
               return true;
             },
-            cellClass: "editable-cell identity-cell",
+            cellClass: "identity-cell",
           },
           {
             field: "flockCode",
@@ -541,7 +541,7 @@ function CommercialLayerFlockRegisterContent() {
             pinned: "left",
             minWidth: 165,
             editable: false,
-            cellClass: "editable-cell identity-cell",
+            cellClass: "identity-cell",
           },
           {
             field: "breed",
@@ -612,7 +612,7 @@ function CommercialLayerFlockRegisterContent() {
             minWidth: 250,
             flex: 1,
             editable: false,
-            cellClass: "editable-cell notes-cell",
+            cellClass: "center-cell notes-cell",
           },
         ],
       },
@@ -878,39 +878,39 @@ function CommercialLayerFlockRegisterContent() {
         }
         right={
           <>
-            <button
+            {canEdit && (<button
               type="button"
               className="ovicore-btn ovicore-btn-primary"
               onClick={addNewFlock}
               disabled={saving}
             >
               New layer flock
-            </button>
+            </button>)}
 
             <button type="button" className="ovicore-btn" disabled={!detailSelected || detailSelected.companyId !== activeCompanyId || loading || saving || dirtyCount > 0} onClick={() => { const row = gridRef.current?.api.getSelectedRows()[0]; if(row && row.companyId === activeCompanyId && !dirtyCount) setDetailTarget({...row}); }}>Flock details</button>
             {canEdit && <button type="button" className="ovicore-btn" disabled={!detailSelected || detailSelected.companyId !== activeCompanyId || loading || saving} onClick={() => { const row = gridRef.current?.api.getSelectedRows()[0]; if (row && row.companyId === activeCompanyId) setEditTarget({...row}); }}>Edit flock</button>}
             {currentUser && <button
               type="button" className="ovicore-btn" disabled={saving || dirtyCount > 0}
               onClick={() => { const row = gridRef.current?.api.getSelectedRows()[0]; if (!row) { alert("Select a flock first."); return; } setBmpTarget(row); }}>
-              {currentUser?.is_global_admin || currentUser?.is_company_admin ? "Assign / review BMP" : "BMP activities"}
+              {canEdit ? "Assign / review BMP" : "BMP activities"}
             </button>}
-            <button
+            {canEdit && (<button
               type="button"
               className="ovicore-btn"
               onClick={duplicateSelected}
               disabled={saving}
             >
               Duplicate selected
-            </button>
+            </button>)}
 
-            <button
+            {canEdit && (<button
               type="button"
               className="ovicore-btn ovicore-btn-danger"
               onClick={deleteSelected}
               disabled={saving}
             >
               Delete selected
-            </button>
+            </button>)}
 
             <button
               type="button"
@@ -982,7 +982,7 @@ function CommercialLayerFlockRegisterContent() {
       </OviCoreTableCard>
       {canEdit && editTarget && editTarget.companyId === activeCompanyId && <LayerFlockEditForm key={`${editTarget.companyId}:${editTarget.id}`} kind="commercial" companyId={editTarget.companyId} flockId={editTarget.id} location={`${editTarget.farmName} · ${editTarget.shedName}`} bmpName={editTarget.bmpName} initial={{flock_code: editTarget.flockCode, breed: editTarget.breed || "", hatch_date: editTarget.hatchDate || "", notes: editTarget.notes || "", status: editTarget.status, housed_date: editTarget.housedDate || "", birds_housed: String(editTarget.birdsHoused ?? ""), planned_depletion_date: editTarget.plannedDepletionDate || ""}} expected={editTarget.lastSavedAt} destinations={[]} onClose={()=>setEditTarget(null)} onSaved={fetchRows} onBMP={()=>{setBmpTarget(editTarget);setEditTarget(null);}} />}
       {detailTarget && detailTarget.companyId === activeCompanyId && !loading && <LayerFlockDetails kind="commercial" row={detailTarget} onClose={()=>setDetailTarget(null)} />}
-      {createInitial!==null && activeCompanyId && <LayerFlockCreateForm companyId={activeCompanyId} kind="commercial" sheds={shedOptions} destinations={[]} initial={createInitial} canAssign={!!(currentUser?.is_global_admin||currentUser?.is_company_admin)} onClose={()=>setCreateInitial(null)} onCreated={fetchRows}/>}
+      {canEdit && createInitial!==null && activeCompanyId && <LayerFlockCreateForm companyId={activeCompanyId} kind="commercial" sheds={shedOptions} destinations={[]} initial={createInitial} canAssign={!!(currentUser?.is_global_admin||currentUser?.is_company_admin)} onClose={()=>setCreateInitial(null)} onCreated={fetchRows}/>}
     </OviCoreMasterPage>
   );
 }
