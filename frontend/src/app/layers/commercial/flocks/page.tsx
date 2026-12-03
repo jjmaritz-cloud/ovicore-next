@@ -1,5 +1,6 @@
 "use client";
 
+import LayerFlockEditForm from "@/components/flocks/LayerFlockEditForm";
 import LayerFlockDetails from "@/components/flocks/LayerFlockDetails";
 import LayerFlockCreateForm from "@/components/flocks/LayerFlockCreateForm";
 import LayerBMPAssignment from "@/components/ovicore/LayerBMPAssignment";
@@ -55,6 +56,7 @@ type ShedOption = {
 };
 
 type CommercialLayerFlockRow = {
+  lastSavedAt: string | null;
   bmpName: string;
   id: number;
   companyId: number;
@@ -252,6 +254,8 @@ function CommercialLayerFlockRegisterContent() {
     searchParams,
   ]);
 
+  const [editTarget,setEditTarget] = useState<CommercialLayerFlockRow | null>(null);
+  const canEdit = !!(currentUser?.is_global_admin || (currentUser?.is_company_admin && currentUser.company_id === activeCompanyId));
   const [detailTarget,setDetailTarget]=useState<CommercialLayerFlockRow|null>(null);
   const [detailSelected,setDetailSelected]=useState<CommercialLayerFlockRow|null>(null);
   const [bmpTarget, setBmpTarget] = useState<CommercialLayerFlockRow | null>(null);
@@ -371,6 +375,7 @@ function CommercialLayerFlockRegisterContent() {
       const mapped: CommercialLayerFlockRow[] = data.map(
         (row: any) => ({
           id: row.id,
+          lastSavedAt: row.last_saved_at ?? null,
           companyId: row.company_id,
           bmpName: row.bmp_name ? `${row.bmp_name} · v${row.bmp_version}` : "Not assigned",
           farmId: row.farm_id,
@@ -462,7 +467,7 @@ function CommercialLayerFlockRegisterContent() {
             headerName: "Farm",
             pinned: "left",
             minWidth: 180,
-            editable: true,
+            editable: false,
             cellEditor: "agSelectCellEditor",
             cellEditorParams: {
               values: farmOptions.map((farm) => farm.name),
@@ -496,8 +501,7 @@ function CommercialLayerFlockRegisterContent() {
             headerName: "Shed",
             pinned: "left",
             minWidth: 150,
-            editable: (params) =>
-              Boolean(params.data?.farmId),
+            editable: false,
             cellEditor: "agSelectCellEditor",
             cellEditorParams: (
               params: {
@@ -536,15 +540,15 @@ function CommercialLayerFlockRegisterContent() {
             headerName: "Flock Code",
             pinned: "left",
             minWidth: 165,
-            editable: true,
+            editable: false,
             cellClass: "editable-cell identity-cell",
           },
           {
             field: "breed",
             headerName: "Breed",
             minWidth: 145,
-            editable: true,
-            cellClass: "editable-cell",
+            editable: false,
+            cellClass: "center-cell",
           },
           {
             field: "sourceRearingFlockCode",
@@ -565,49 +569,49 @@ function CommercialLayerFlockRegisterContent() {
             field: "hatchDate",
             headerName: "Hatch Date",
             minWidth: 145,
-            editable: true,
+            editable: false,
             cellDataType: "dateString",
             cellEditor: "agDateStringCellEditor",
             valueFormatter: (params) =>
               isoToDisplayDate(params.value),
-            cellClass: "editable-cell",
+            cellClass: "center-cell",
           },
           {
             field: "housedDate",
             headerName: "Housing Date",
             minWidth: 150,
-            editable: true,
+            editable: false,
             cellDataType: "dateString",
             cellEditor: "agDateStringCellEditor",
             valueFormatter: (params) =>
               isoToDisplayDate(params.value),
-            cellClass: "editable-cell",
+            cellClass: "center-cell",
           },
           {
             field: "birdsHoused",
             headerName: "Birds Housed",
             minWidth: 145,
-            editable: true,
+            editable: false,
             valueFormatter: numberFormatter,
-            cellClass: "editable-cell",
+            cellClass: "center-cell",
           },
           {
             field: "plannedDepletionDate",
             headerName: "Planned Depletion",
             minWidth: 170,
-            editable: true,
+            editable: false,
             cellDataType: "dateString",
             cellEditor: "agDateStringCellEditor",
             valueFormatter: (params) =>
               isoToDisplayDate(params.value),
-            cellClass: "editable-cell",
+            cellClass: "center-cell",
           },
           {
             field: "notes",
             headerName: "Notes",
             minWidth: 250,
             flex: 1,
-            editable: true,
+            editable: false,
             cellClass: "editable-cell notes-cell",
           },
         ],
@@ -675,7 +679,7 @@ function CommercialLayerFlockRegisterContent() {
             field: "status",
             headerName: "Status",
             minWidth: 145,
-            editable: true,
+            editable: false,
             cellEditor: "agSelectCellEditor",
             cellEditorParams: {
               values: [
@@ -689,7 +693,7 @@ function CommercialLayerFlockRegisterContent() {
               ],
             },
             cellRenderer: StatusPill,
-            cellClass: "editable-cell",
+            cellClass: "center-cell",
           },
         ],
       },
@@ -779,106 +783,6 @@ function CommercialLayerFlockRegisterContent() {
     }
   }, [fetchRows]);
 
-  const saveDirtyRows = useCallback(async () => {
-    const api = gridRef.current?.api;
-    if (!api) return;
-
-    api.stopEditing();
-
-    const dirtyIds = [...dirtyRowIds.current];
-
-    if (!dirtyIds.length) {
-      alert("No changes to save.");
-      return;
-    }
-
-    const rowMap =
-      new Map<number, CommercialLayerFlockRow>();
-
-    api.forEachNode((node) => {
-      if (node.data) {
-        rowMap.set(node.data.id, node.data);
-      }
-    });
-
-    setSaving(true);
-
-    try {
-      for (const id of dirtyIds) {
-        const row = rowMap.get(id);
-        if (!row) continue;
-
-        if (!row.farmId || !row.shedId || !row.flockCode) {
-          alert(
-            "Farm, shed and flock code are required before saving.",
-          );
-          return;
-        }
-
-        const validCommercialLayerShed = shedOptions.some(
-          (shed) =>
-            shed.id === row.shedId &&
-            shed.farm_id === row.farmId,
-        );
-
-        if (!validCommercialLayerShed) {
-          alert(
-            `${row.flockCode} must use a Commercial Layers farm and shed.`,
-          );
-          return;
-        }
-
-        const response = await authenticatedFetch(
-          `${API_BASE}/api/layers/commercial/flocks/${id}`,
-          {
-            method: "PATCH",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              farm_id: row.farmId,
-              shed_id: row.shedId,
-              flock_code: row.flockCode,
-              breed: row.breed || null,
-              hatch_date: displayDateToIso(row.hatchDate),
-              housed_date: displayDateToIso(row.housedDate),
-              birds_housed:
-                row.birdsHoused === null
-                  ? null
-                  : Number(row.birdsHoused),
-              planned_depletion_date: displayDateToIso(
-                row.plannedDepletionDate,
-              ),
-              status: row.status,
-              notes: row.notes ?? "",
-            }),
-          },
-        );
-
-        if (!response.ok) {
-          throw new Error(
-            await readApiError(
-              response,
-              `Could not save ${row.flockCode}.`,
-            ),
-          );
-        }
-      }
-
-      await fetchRows();
-      alert("Commercial Layer flocks saved.");
-    } catch (error) {
-      console.error(error);
-      alert(
-        error instanceof Error
-          ? error.message
-          : "Could not save Commercial Layer flock changes.",
-      );
-    } finally {
-      setSaving(false);
-    }
-  }, [fetchRows, shedOptions]);
-
   const kpis = useMemo(() => {
     const active = rows.filter((row) =>
       ["housed", "active"].includes(
@@ -962,7 +866,7 @@ function CommercialLayerFlockRegisterContent() {
                 ? `${dirtyCount} unsaved row${
                     dirtyCount === 1 ? "" : "s"
                   }`
-                : "All rows saved"}
+                : "Flock records saved"}
             </span>
 
             {userError || lastError ? (
@@ -984,6 +888,7 @@ function CommercialLayerFlockRegisterContent() {
             </button>
 
             <button type="button" className="ovicore-btn" disabled={!detailSelected || detailSelected.companyId !== activeCompanyId || loading || saving || dirtyCount > 0} onClick={() => { const row = gridRef.current?.api.getSelectedRows()[0]; if(row && row.companyId === activeCompanyId && !dirtyCount) setDetailTarget({...row}); }}>Flock details</button>
+            {canEdit && <button type="button" className="ovicore-btn" disabled={!detailSelected || detailSelected.companyId !== activeCompanyId || loading || saving} onClick={() => { const row = gridRef.current?.api.getSelectedRows()[0]; if (row && row.companyId === activeCompanyId) setEditTarget({...row}); }}>Edit flock</button>}
             {currentUser && <button
               type="button" className="ovicore-btn" disabled={saving || dirtyCount > 0}
               onClick={() => { const row = gridRef.current?.api.getSelectedRows()[0]; if (!row) { alert("Select a flock first."); return; } setBmpTarget(row); }}>
@@ -1028,15 +933,6 @@ function CommercialLayerFlockRegisterContent() {
             >
               Reload
             </button>
-
-            <button
-              type="button"
-              className="ovicore-btn ovicore-btn-primary"
-              onClick={saveDirtyRows}
-              disabled={saving}
-            >
-              {saving ? "Saving..." : "Save dirty rows"}
-            </button>
           </>
         }
       />
@@ -1045,7 +941,7 @@ function CommercialLayerFlockRegisterContent() {
 
       <OviCoreTableCard
         title="Commercial Layer Flock Entry"
-        subtitle="Excel-style flock register with selectable Commercial Layers farms and sheds, editable yellow cells and calculated performance fields."
+        subtitle="Read-only flock register. Administrators can select a flock and use Edit flock to amend master details."
       >
         <div className="formula-bar">
           <div className="formula-name">
@@ -1081,14 +977,10 @@ function CommercialLayerFlockRegisterContent() {
             onGridReady={onGridReady}
             onFirstDataRendered={autosizeColumns}
             onSelectionChanged={(event)=>setDetailSelected(event.api.getSelectedRows()[0] ?? null)}
-            onCellValueChanged={(event) => {
-              if (event.data?.id) {
-                markDirty(event.data);
-              }
-            }}
           />
         </div>
       </OviCoreTableCard>
+      {canEdit && editTarget && editTarget.companyId === activeCompanyId && <LayerFlockEditForm key={`${editTarget.companyId}:${editTarget.id}`} kind="commercial" companyId={editTarget.companyId} flockId={editTarget.id} location={`${editTarget.farmName} · ${editTarget.shedName}`} bmpName={editTarget.bmpName} initial={{flock_code: editTarget.flockCode, breed: editTarget.breed || "", hatch_date: editTarget.hatchDate || "", notes: editTarget.notes || "", status: editTarget.status, housed_date: editTarget.housedDate || "", birds_housed: String(editTarget.birdsHoused ?? ""), planned_depletion_date: editTarget.plannedDepletionDate || ""}} expected={editTarget.lastSavedAt} destinations={[]} onClose={()=>setEditTarget(null)} onSaved={fetchRows} onBMP={()=>{setBmpTarget(editTarget);setEditTarget(null);}} />}
       {detailTarget && detailTarget.companyId === activeCompanyId && !loading && <LayerFlockDetails kind="commercial" row={detailTarget} onClose={()=>setDetailTarget(null)} />}
       {createInitial!==null && activeCompanyId && <LayerFlockCreateForm companyId={activeCompanyId} kind="commercial" sheds={shedOptions} destinations={[]} initial={createInitial} canAssign={!!(currentUser?.is_global_admin||currentUser?.is_company_admin)} onClose={()=>setCreateInitial(null)} onCreated={fetchRows}/>}
     </OviCoreMasterPage>

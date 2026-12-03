@@ -1252,3 +1252,17 @@ class BMPVersion(Base):
     archived_by = Column(String(255), nullable=True)
     archived_at = Column(DateTime, nullable=True)
     __table_args__ = (UniqueConstraint("company_id", "family_key", "version", name="uq_bmp_family_version"),)
+
+
+class LayerFlockAmendment(Base):
+    __tablename__ = "layer_flock_amendments"
+    id = Column(Integer, primary_key=True)
+    company_id = Column(Integer, nullable=False, index=True)
+    flock_id = Column(Integer, nullable=False, index=True)
+    kind = Column(String(20), nullable=False)
+    flock_code = Column(String(120), nullable=False)
+    admin_user_id = Column(Integer, nullable=False)
+    admin_name = Column(String(255), nullable=False)
+    reason = Column(Text, nullable=False)
+    changes = Column(JSON, nullable=False)
+    created_at = Column(DateTime, nullable=False)

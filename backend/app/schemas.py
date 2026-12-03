@@ -879,6 +879,9 @@ class LayerRearingFlockCreate(BaseModel):
 
 
 class LayerRearingFlockPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    amendment_reason: str = Field(min_length=1, max_length=1000)
+    expected_last_saved_at: Optional[datetime] = Field(...)
     farm_id: Optional[int] = None
     shed_id: Optional[int] = None
 
@@ -1309,6 +1312,9 @@ class CommercialLayerFlockCreate(BaseModel):
 
 
 class CommercialLayerFlockPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    amendment_reason: str = Field(min_length=1, max_length=1000)
+    expected_last_saved_at: Optional[datetime] = Field(...)
     farm_id: Optional[int] = None
     shed_id: Optional[int] = None
 

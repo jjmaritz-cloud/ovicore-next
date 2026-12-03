@@ -1146,7 +1146,10 @@ def set_layer_bmp(db, user, flock, production_type, version_id, expected_version
     if previous:
         if selected["id"] == previous_id:
             raise HTTPException(409, "This version is already assigned")
-        if selected["family_key"] != previous.get("family_key") or selected["version"] <= previous["version"]:
+        if selected["family_key"] != previous.get("family_key"):
+            if flock.bmp_activity_state:
+                raise HTTPException(409, "Changing programme family after activities are activated requires a separate reconciliation")
+        elif selected["version"] <= previous["version"]:
             raise HTTPException(422, "Only a newer approved version of the assigned programme can replace it")
     history = list(flock.bmp_assignment_history or [])
     history.append({"previous": previous, "assigned": selected, "reason": reason,
@@ -1214,7 +1217,8 @@ def layer_bmp_options(kind: str, flock_id: int, company_id: int,
         models.BMPVersion.production_type == production_type, models.BMPVersion.status == "Approved").order_by(
         models.BMPVersion.name, models.BMPVersion.version.desc()).all()
     options = [bmp_out(row) for row in rows if (row.effective_date is None or row.effective_date <= today)
-               and (not current or (row.family_key == current.get("family_key") and row.version > current["version"]))]
+               and (not current or (row.family_key == current.get("family_key") and row.version > current["version"])
+                    or (not flock.bmp_activity_state and row.family_key != current.get("family_key")))]
     return {"current": current, "history": flock.bmp_assignment_history or [], "options": options,
             "can_manage": True, "locked": (flock.status or "").strip().lower() in {"transferred", "depleted", "closed", "cancelled", "canceled"}}
 
@@ -5480,6 +5484,67 @@ def create_layer_rearing_flock_new_row(
     )
 
 
+# Administrator-only amendments to layer flock master records.
+# Operational data and completed BMP activities are deliberately not rewritten here.
+def validate_layer_flock_amendment(db, flock, kind, data, reason, expected):
+    if not reason or not reason.strip() or len(reason.strip()) > 1000:
+        raise HTTPException(422, "An amendment reason (1–1000 characters) is required")
+    if expected != flock.last_saved_at:
+        raise HTTPException(409, "Flock has changed. Reload before editing.")
+    changed = {key for key, value in data.items() if getattr(flock, key) != value}
+    rear = kind == "rearing"
+    placement = "placement_date" if rear else "housed_date"
+    birds = "birds_placed" if rear else "birds_housed"
+    end = "planned_transfer_date" if rear else "planned_depletion_date"
+    critical = {"hatch_date", placement, birds, "breed", "farm_id", "shed_id"}
+    linked = bool(flock.actual_transfer_date or flock.commercial_layer_flock) if rear else bool(flock.source_rearing_flock_id)
+    closed = (flock.status or "").strip().lower() in {"transferred", "depleted", "closed", "cancelled", "canceled"}
+    if closed and changed - {"notes"}:
+        raise HTTPException(409, "Closed or transferred flocks can only have notes amended here")
+    if changed & critical:
+        daily_model = models.LayerRearingDailyPerformance if rear else models.CommercialLayerDailyPerformance
+        recorded = db.query(daily_model.id).filter(daily_model.flock_id == flock.id, daily_model.company_id == flock.company_id).first()
+        if recorded or linked or flock.bmp_activity_state:
+            raise HTTPException(409, "This correction affects recorded production, a transfer or an activated BMP. A historical reconciliation is required; no changes saved.")
+    if linked and changed & {"destination_farm_id", "destination_shed_id"}:
+        raise HTTPException(409, "A completed transfer cannot be changed here")
+    if changed & {"hatch_date", placement, end}:
+        hatch, placed, planned = (data.get(k, getattr(flock, k)) for k in ("hatch_date", placement, end))
+        if not hatch or not placed or hatch > placed or (planned and planned < placed):
+            raise HTTPException(422, "Dates must follow hatch, placement/housing, then planned transfer/depletion")
+    if birds in changed and (data[birds] is None or data[birds] <= 0):
+        raise HTTPException(422, "Bird count must be a positive whole number")
+    if "status" in changed:
+        allowed = {"draft", "planned", "placed", "growing", "transfer due", "closed"} if rear else {"draft", "planned", "housed", "active", "depletion due", "depleted", "closed"}
+        if (data["status"] or "").strip().lower() not in allowed:
+            raise HTTPException(422, "Invalid flock status")
+        if (data["status"] or "").strip().lower() in {"draft", "planned"} and (flock.bmp_activity_state or bmp_operational_open(flock)):
+            raise HTTPException(409, "An operational flock cannot be returned to draft/planned")
+    if changed & {"farm_id", "shed_id"}:
+        # Physical moves need the lifecycle workflow, not an identity edit.
+        raise HTTPException(409, "Farm and shed amendments require a separate movement review")
+
+
+def record_layer_flock_amendment(db, user, flock, kind, data, reason):
+    def serial(value):
+        return value.isoformat() if isinstance(value, (date, datetime)) else value
+    changes = {key: {"previous": serial(getattr(flock, key)), "new": serial(value)}
+               for key, value in data.items() if getattr(flock, key) != value}
+    if changes:
+        db.add(models.LayerFlockAmendment(company_id=flock.company_id, flock_id=flock.id,
+            kind=kind, flock_code=flock.flock_code, admin_user_id=user.id, admin_name=user.full_name,
+            reason=reason.strip(), changes=changes, created_at=datetime.utcnow()))
+
+
+@app.get("/api/layers/{kind}/flocks/{flock_id}/amendments")
+def list_layer_flock_amendments(kind: str, flock_id: int, company_id: int,
+        current_user: models.AppUser = Depends(get_current_user), db: Session = Depends(get_db)):
+    flock, _ = layer_bmp_target(db, current_user, company_id, kind, flock_id)
+    rows = db.query(models.LayerFlockAmendment).filter_by(company_id=flock.company_id, kind=kind, flock_id=flock.id).order_by(models.LayerFlockAmendment.id.desc()).limit(100).all()
+    return [{"id": row.id, "admin_name": row.admin_name, "reason": row.reason, "changes": row.changes,
+             "created_at": row.created_at.isoformat() + "Z"} for row in rows]
+
+
 @app.patch(
     "/api/layers/rearing/flocks/{flock_id}",
     response_model=LayerRearingFlockOut,
@@ -5490,6 +5555,9 @@ def update_layer_rearing_flock(
     current_user: models.AppUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    if not (current_user.is_global_admin or current_user.is_company_admin):
+        raise HTTPException(403, "Administrator access required to amend a flock")
+
     flock = _get_layer_rearing_flock(db, flock_id)
 
     if (
@@ -5511,9 +5579,14 @@ def update_layer_rearing_flock(
             detail="You do not have access to this rearing farm",
         )
 
+    bmp_company(db, current_user, flock.company_id, "Commercial Rearing")
     flock = bmp_lock_lifecycle(db, current_user, flock, models.LayerRearingFlock)
 
     data = payload.model_dump(exclude_unset=True)
+
+    reason = data.pop("amendment_reason", None)
+    expected = data.pop("expected_last_saved_at", None)
+    validate_layer_flock_amendment(db, flock, "rearing", data, reason, expected)
 
     if flock.bmp_activity_state and "hatch_date" in data and data["hatch_date"] != flock.hatch_date:
         raise HTTPException(409, "Hatch date cannot change after BMP activities are activated")
@@ -5614,6 +5687,7 @@ def update_layer_rearing_flock(
     data["destination_farm_id"] = destination_farm_id
     data["destination_shed_id"] = destination_shed_id
 
+    record_layer_flock_amendment(db, current_user, flock, "rearing", data, reason)
     for field, value in data.items():
         setattr(flock, field, value)
 
@@ -7377,6 +7451,9 @@ def update_commercial_layer_flock(
     ),
     db: Session = Depends(get_db),
 ):
+    if not (current_user.is_global_admin or current_user.is_company_admin):
+        raise HTTPException(403, "Administrator access required to amend a flock")
+
     flock = _get_commercial_layer_flock(
         db,
         flock_id,
@@ -7408,11 +7485,16 @@ def update_commercial_layer_flock(
             ),
         )
 
+    bmp_company(db, current_user, flock.company_id, "Commercial Layers")
     flock = bmp_lock_lifecycle(db, current_user, flock, models.CommercialLayerFlock)
 
     data = payload.model_dump(
         exclude_unset=True
     )
+
+    reason = data.pop("amendment_reason", None)
+    expected = data.pop("expected_last_saved_at", None)
+    validate_layer_flock_amendment(db, flock, "commercial", data, reason, expected)
 
     if flock.bmp_activity_state and "hatch_date" in data and data["hatch_date"] != flock.hatch_date:
         raise HTTPException(409, "Hatch date cannot change after BMP activities are activated")
@@ -7493,6 +7575,7 @@ def update_commercial_layer_flock(
     data["farm_id"] = target_farm_id
     data["shed_id"] = target_shed_id
 
+    record_layer_flock_amendment(db, current_user, flock, "commercial", data, reason)
     for field, value in data.items():
         setattr(flock, field, value)
 
