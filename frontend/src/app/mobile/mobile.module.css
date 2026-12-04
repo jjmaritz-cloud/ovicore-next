@@ -15,7 +15,7 @@
   --border: #dfe8e3;
 
   min-height: 100dvh;
-  padding-bottom: calc(72px + env(safe-area-inset-bottom));
+  padding-bottom: calc(72px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
 
   color: var(--ink);
   background:
@@ -42,7 +42,7 @@
   gap: 12px;
   min-height: 70px;
   padding:
-    max(10px, env(safe-area-inset-top))
+    max(10px, var(--safe-area-inset-top, env(safe-area-inset-top, 0px)))
     16px
     10px;
   color: #fff;
@@ -1413,7 +1413,7 @@
   padding:
     7px
     5px
-    max(8px, env(safe-area-inset-bottom));
+    max(8px, var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
   border-top: 1px solid #dde7e1;
   background: rgba(255, 255, 255, 0.98);
   box-shadow: 0 -9px 24px rgba(15, 59, 48, 0.1);
@@ -2446,10 +2446,10 @@
     height: 100dvh;
     box-sizing: border-box;
     padding:
-      max(12px, env(safe-area-inset-top))
-      max(18px, env(safe-area-inset-right))
-      max(10px, env(safe-area-inset-bottom))
-      max(18px, env(safe-area-inset-left));
+      max(12px, var(--safe-area-inset-top, env(safe-area-inset-top, 0px)))
+      max(18px, var(--safe-area-inset-right, env(safe-area-inset-right, 0px)))
+      max(10px, var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)))
+      max(18px, var(--safe-area-inset-left, env(safe-area-inset-left, 0px)));
     border: 0;
     border-radius: 0;
     box-shadow: none;
@@ -2813,7 +2813,7 @@
   align-items: center;
   gap: 10px;
   padding:
-    max(12px, env(safe-area-inset-top))
+    max(12px, var(--safe-area-inset-top, env(safe-area-inset-top, 0px)))
     14px
     12px;
   color: #fff;
@@ -2875,7 +2875,7 @@
   padding:
     16px
     16px
-    max(18px, env(safe-area-inset-bottom));
+    max(18px, var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
   background: rgba(0, 0, 0, 0.9);
 }
 
@@ -3057,8 +3057,8 @@
 }
 
 /* Compact mobile operations workspace — retain existing entry/capture controls. */
-.app { background: #f7f9f8; padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
-.appHeader { min-height: 52px; padding: max(4px, env(safe-area-inset-top)) 8px 4px; gap: 5px; box-shadow: none; background: #103e32; }
+.app { background: #f7f9f8; padding-bottom: calc(64px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))); }
+.appHeader { min-height: 52px; padding: max(4px, var(--safe-area-inset-top, env(safe-area-inset-top, 0px))) 8px 4px; gap: 5px; box-shadow: none; background: #103e32; }
 .brand { gap: 6px; flex: 1; min-width: 0; }
 .brand img { width: 28px; height: 28px; border-radius: 7px; flex-shrink: 0; box-shadow: none; }
 .brand strong { font-size: 16px; }
@@ -3074,7 +3074,7 @@
 .sectionHeading { margin: 12px 0 6px; }
 .sectionHeading h2 { font-size: 16px; }
 .backButton { font-size: 13px; min-height: 44px; margin: 0; }
-.bottomNav { padding: 2px 3px max(4px, env(safe-area-inset-bottom)); box-shadow: none; box-sizing: border-box; }
+.bottomNav { padding: 2px 3px max(4px, var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))); box-shadow: none; box-sizing: border-box; }
 .bottomNav button { min-height: 48px; padding: 4px 0; }
 .bottomNav span { font-size: 19px; line-height: 20px; }
 .bottomNav small { font-size: 10px; font-weight: 600; margin-top: 2px; }
@@ -3132,3 +3132,6 @@
 
 /* Stage 2: mobile-only compact chrome */
 .app{font-size:13px;line-height:1.4;-webkit-text-size-adjust:100%;text-size-adjust:100%}.app .appHeader{min-height:52px;padding:4px 8px;gap:4px}.app .brand{gap:5px}.app .brand img{width:28px;height:28px;border-radius:7px}.app .brand strong{font-size:16px}.app .brand small{font-size:10px;max-width:155px}.app .headerActions{gap:0}.app .notificationButton{width:44px;height:44px;font-size:15px}.app .connectionBadge{font-size:10px;padding:3px 5px}.app .screen{padding:8px}.app .operationsKpi{padding:6px}.app .operationsKpi strong{font-size:19px}.app .operationsKpi span{font-size:11px}.app .liveStatusPanel{font-size:12px}.app .liveStatusPanel h2{font-size:15px}.app .bottomNav small{font-size:11px}.app .bottomNav span{font-size:18px}
+
+/* Stage 3: preserve system-bar inset rather than overriding it with fixed padding. */
+.app .appHeader{padding:calc(4px + var(--safe-area-inset-top, env(safe-area-inset-top, 0px))) 8px 4px;min-height:52px;box-sizing:border-box}.app .notificationButton{display:inline-grid;place-items:center}.app{padding-bottom:calc(76px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));box-sizing:border-box}.app .screenTitle h1{font-size:22px;line-height:1.2}.app .screenTitle p{font-size:13px;line-height:1.4}

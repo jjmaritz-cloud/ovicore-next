@@ -22,6 +22,8 @@ import {
 
 import styles from "./mobile.module.css";
 import alertStyles from "./alerts.module.css";
+import MobileNav from "./MobileNav";
+import { LayoutDashboard, Settings, RefreshCw } from "lucide-react";
 
 function mobileDate(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Sydney", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(date);
@@ -1098,6 +1100,9 @@ export default function MobileBroilerApp() {
         : null;
     });
   const [loadingModules, setLoadingModules] = useState(false);
+  const [selectionMode,setSelectionMode]=useState<"module"|"profile"|null>(null);
+  useEffect(()=>{const mode=new URLSearchParams(window.location.search).get("select");if(mode==="module"||mode==="profile"){setSelectionMode(mode);setSelectedModule(null);window.history.replaceState(window.history.state,"","/mobile");}},[]);
+
 
   const loadedEntryKeyRef = useRef<string>("");
   const wasOnlineRef = useRef<boolean>(true);
@@ -1359,7 +1364,7 @@ export default function MobileBroilerApp() {
         );
       }
 
-      if (!selectedModule && modules.length === 1) {
+      if (!selectedModule && !selectionMode && modules.length === 1) {
         setSelectedModule(modules[0]);
         window.localStorage.setItem(
           MOBILE_SELECTED_MODULE_KEY,
@@ -1380,6 +1385,7 @@ export default function MobileBroilerApp() {
     companyId,
     currentUser,
     selectedModule,
+    selectionMode,
   ]);
 
   const loadData = useCallback(async () => {
@@ -2235,7 +2241,13 @@ export default function MobileBroilerApp() {
     setTab("home");
   }
 
+  function openProductionModule(module: MobileModule, href: string) {
+    window.localStorage.setItem(MOBILE_SELECTED_MODULE_KEY,module);
+    if(currentUser&&companyId)window.localStorage.setItem(`ovicore_mobile_workspace_${currentUser.id}_${companyId}`,href);
+    window.location.assign(href);
+  }
   function selectModule(module: MobileModule) {
+    setSelectionMode(null);
     setSelectedModule(module);
     window.localStorage.setItem(
       MOBILE_SELECTED_MODULE_KEY,
@@ -2249,6 +2261,7 @@ export default function MobileBroilerApp() {
   }
 
   function changeModule() {
+    setSelectionMode("module");
     setSelectedModule(null);
     window.localStorage.removeItem(
       MOBILE_SELECTED_MODULE_KEY,
@@ -2258,6 +2271,12 @@ export default function MobileBroilerApp() {
     setMessage("");
     setTab("home");
   }
+
+  useEffect(()=>{
+    if(!currentUser||!companyId||selectionMode||!selectedModule||!availableModules.includes(selectedModule))return;
+    const stored=window.localStorage.getItem(`ovicore_mobile_workspace_${currentUser.id}_${companyId}`);
+    if((selectedModule==="layers"&&(stored==="/mobile/layers/commercial"||stored==="/mobile/layers/rearing"))||(selectedModule==="breeders"&&(stored==="/mobile/breeders/rearing"||stored==="/mobile/breeders/production")))window.location.replace(stored!);
+  },[currentUser,companyId,selectionMode,selectedModule,availableModules]);
 
   function openEntryForPlan(planId?: number) {
     loadedEntryKeyRef.current = "";
@@ -2307,6 +2326,9 @@ export default function MobileBroilerApp() {
     );
   }
 
+  if(currentUser && companyId && selectionMode==="profile"){
+    return <main className={styles.app}><header className={styles.appHeader}><div className={styles.brand}><strong>OviCore · Account</strong></div></header><section className={styles.screen}><ScreenTitle eyebrow="ACCOUNT" title="Profile" detail={currentUser.full_name}/><p>{currentUser.company_name??"Selected company"}</p><button className={styles.secondaryButton} onClick={()=>setSelectionMode("module")}>Choose module</button>{currentUser.is_global_admin&&<button className={styles.secondaryButton} onClick={()=>{setSelectedCompanyId(null);window.localStorage.removeItem("ovicore_selected_company_id");setAvailableModules([]);setSelectionMode("module");}}>Change company</button>}<button className={styles.secondaryButton} onClick={()=>void logout()}>Log out</button></section></main>;
+  }
   if (currentUser && companyId && !selectedModule) {
     const selectedCompany = companies.find(
       (company) => company.id === companyId,
@@ -2375,39 +2397,14 @@ export default function MobileBroilerApp() {
                 </button>
               )}
 
-              {availableModules.includes("breeders") && (
-                <button
-                  type="button"
-                  className={styles.moduleCard}
-                  onClick={() => selectModule("breeders")}
-                >
-                  <span className={styles.moduleIcon}>🥚</span>
-                  <div>
-                    <strong>Breeders</strong>
-                    <small>
-                      Breeder Rearing and Breeder Production operations
-                    </small>
-                  </div>
-                  <b>›</b>
-                </button>
-              )}
-
-              {availableModules.includes("layers") && (
-                <button
-                  type="button"
-                  className={styles.moduleCard}
-                  onClick={() => selectModule("layers")}
-                >
-                  <span className={styles.moduleIcon}>🥚</span>
-                  <div>
-                    <strong>Commercial Layers</strong>
-                    <small>
-                      Flocks, Daily House Card, performance and farm intelligence
-                    </small>
-                  </div>
-                  <b>›</b>
-                </button>
-              )}
+              {availableModules.includes("breeders") && <>
+                <button type="button" className={styles.moduleCard} onClick={()=>openProductionModule("breeders","/mobile/breeders/rearing")}><div><strong>Breeder Rearing</strong></div><b>›</b></button>
+                <button type="button" className={styles.moduleCard} onClick={()=>openProductionModule("breeders","/mobile/breeders/production")}><div><strong>Breeder Production</strong></div><b>›</b></button>
+              </>}
+              {availableModules.includes("layers") && <>
+                <button type="button" className={styles.moduleCard} onClick={()=>openProductionModule("layers","/mobile/layers/commercial")}><div><strong>Commercial Layers</strong></div><b>›</b></button>
+                <button type="button" className={styles.moduleCard} onClick={()=>openProductionModule("layers","/mobile/layers/rearing")}><div><strong>Commercial Rearing</strong></div><b>›</b></button>
+              </>}
             </div>
           )}
 
@@ -2476,7 +2473,7 @@ export default function MobileBroilerApp() {
               title="Change module"
               onClick={changeModule}
             >
-              ▦
+              <LayoutDashboard size={20} strokeWidth={2} aria-hidden="true"/>
             </button>
           </div>
         </header>
@@ -2491,17 +2488,19 @@ export default function MobileBroilerApp() {
           <div className={styles.moduleGrid}>
             <Link
               href="/mobile/layers/commercial"
+              onClick={()=>{if(currentUser&&companyId)window.localStorage.setItem(`ovicore_mobile_workspace_${currentUser.id}_${companyId}`,"/mobile/layers/commercial");}}
               className={styles.moduleCard}
             >
               <span className={styles.moduleIcon}>▦</span>
               <div>
                 <strong>Commercial Layers</strong>
                 <small>
-                  Open the complete mobile Commercial Layers workspace
+                  Daily capture, graphs and alerts
                 </small>
               </div>
               <b>›</b>
             </Link>
+            <Link href="/mobile/layers/rearing" onClick={()=>{if(currentUser&&companyId)window.localStorage.setItem(`ovicore_mobile_workspace_${currentUser.id}_${companyId}`,"/mobile/layers/rearing");}} className={styles.moduleCard}><div><strong>Commercial Rearing</strong><small>BMP activities</small></div><b>›</b></Link>
           </div>
 
           <button
@@ -2542,7 +2541,7 @@ export default function MobileBroilerApp() {
               title="Change module"
               onClick={changeModule}
             >
-              ▦
+              <LayoutDashboard size={20} strokeWidth={2} aria-hidden="true"/>
             </button>
           </div>
         </header>
@@ -2557,6 +2556,7 @@ export default function MobileBroilerApp() {
           <div className={styles.moduleGrid}>
             <Link
               href="/mobile/breeders/rearing"
+              onClick={()=>{if(currentUser&&companyId)window.localStorage.setItem(`ovicore_mobile_workspace_${currentUser.id}_${companyId}`,"/mobile/breeders/rearing");}}
               className={styles.moduleCard}
             >
               <span className={styles.moduleIcon}>🐣</span>
@@ -2571,6 +2571,7 @@ export default function MobileBroilerApp() {
 
             <Link
               href="/mobile/breeders/production"
+              onClick={()=>{if(currentUser&&companyId)window.localStorage.setItem(`ovicore_mobile_workspace_${currentUser.id}_${companyId}`,"/mobile/breeders/production");}}
               className={styles.moduleCard}
             >
               <span className={styles.moduleIcon}>🥚</span>
@@ -2622,7 +2623,7 @@ export default function MobileBroilerApp() {
               title="Change module"
               onClick={changeModule}
             >
-              ▦
+              <LayoutDashboard size={20} strokeWidth={2} aria-hidden="true"/>
             </button>
           )}
           {currentUser?.is_global_admin && (
@@ -2641,7 +2642,7 @@ export default function MobileBroilerApp() {
                 setMessage("");
               }}
             >
-              ⇄
+              <RefreshCw size={20} strokeWidth={2} aria-hidden="true"/>
             </button>
           )}
           <span
@@ -2660,7 +2661,7 @@ export default function MobileBroilerApp() {
             aria-label="Profile and sync status"
             onClick={() => setTab("more")}
           >
-            ◔
+            <Settings size={20} strokeWidth={2} aria-hidden="true"/>
             {pendingCount > 0 && (
               <b>{pendingCount}</b>
             )}
@@ -2819,20 +2820,7 @@ export default function MobileBroilerApp() {
         )}
       </section>
 
-      <nav className={styles.bottomNav}>
-        <NavButton
-          active={tab === "home"}
-          label="Home"
-          icon="⌂"
-          onClick={() => {
-            setHomeResetKey((current) => current + 1);
-            setTab("home");
-          }}
-        />
-        <NavButton active={["entry", "capture", "captureMenu"].includes(tab)} label="Capture" icon="＋" onClick={() => setTab("captureMenu")} />
-        <NavButton active={tab === "insights"} label="Graphs" icon="↗" onClick={() => setTab("insights")} />
-        <NavButton active={tab === "alerts"} label="Alerts" icon="🔔︎" onClick={() => setTab("alerts")} />
-      </nav>
+      <MobileNav active={tab==="home"?"Home": ["entry","capture","captureMenu"].includes(tab)?"Capture":tab==="insights"?"Graphs":tab==="alerts"?"Alerts":null} onSelect={section=>{if(section==="Home"){setHomeResetKey(v=>v+1);setTab("home");}else if(section==="Capture")setTab("captureMenu");else if(section==="Graphs")setTab("insights");else setTab("alerts");}}/>
     </main>
   );
 }
@@ -5744,26 +5732,3 @@ function SyncBadge({
   );
 }
 
-function NavButton({
-  active,
-  label,
-  icon,
-  onClick,
-}: {
-  active: boolean;
-  label: string;
-  icon: string;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      className={active ? styles.navActive : ""}
-      aria-current={active ? "page" : undefined}
-      onClick={onClick}
-    >
-      <span>{icon}</span>
-      <small>{label}</small>
-    </button>
-  );
-}

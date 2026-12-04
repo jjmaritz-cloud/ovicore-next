@@ -1,4 +1,6 @@
 "use client";
+import LayerNav from "../../LayerNav";
+import MobileWorkspaceLinks from "../../MobileWorkspaceLinks";
 
 import Image from "next/image";
 import Link from "next/link";
@@ -46,9 +48,9 @@ export default function MobileCommercialLayersHome(){
   const eggs=perf.filter(r=>r.entry_date===latestDate).reduce((s,r)=>s+Number(r.total_eggs||0),0);
   const attention=active.filter(f=>Number(f.cumulative_mortality_pct||0)>5 || Number(f.latest_production_pct||100)<80).length;
   return <main className={styles.shell}>
-    <header className={styles.header}><div className={styles.brand}><Image src="/assets/ovicore-icon.png" alt="OviCore" width={36} height={36}/><div><strong>OviCore</strong><span>Commercial Layers</span></div></div><Link className={styles.back} href="/mobile">Change module</Link></header>
+    <header className={styles.header}><div className={styles.brand}><Image src="/assets/ovicore-icon.png" alt="OviCore" width={36} height={36}/><div><strong>OviCore</strong><span>Commercial Layers</span></div></div><MobileWorkspaceLinks/></header>
     <div className={styles.content}>
-      <p className={styles.eyebrow}>Commercial Layers</p><h1 className={styles.title}>Layer workspace</h1><p className={styles.detail}>Daily laying production, flock position, performance and farm intelligence in a phone-first view.</p>
+      <h1 className={styles.title}>Farm operations</h1>
       {message&&<div className={styles.notice}>{message}</div>}
       <div className={styles.kpis}>
         <div className={styles.card}><small>Active flocks</small><strong className={styles.cardValue}>{active.length}</strong></div>
@@ -64,6 +66,6 @@ export default function MobileCommercialLayersHome(){
         <Link className={styles.card} href="/mobile/layers/commercial/intelligence"><strong>Farm Intelligence</strong><small>Priority signals, sparklines and welfare early warning.</small></Link>
       </div></section>
     </div>
-    <nav className={styles.tabs}><Link className={styles.active} href="/mobile/layers/commercial"><b>⌂</b>Home</Link><Link href="/mobile/layers/commercial/daily-entry"><b>＋</b>Capture</Link><Link href="/mobile/layers/commercial/performance"><b>↗</b>Graphs</Link><Link href="/mobile/layers/commercial/alerts"><b>🔔︎</b>Alerts</Link></nav>
+    <LayerNav active="Home"/>
   </main>;
 }

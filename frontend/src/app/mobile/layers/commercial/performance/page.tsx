@@ -1,4 +1,6 @@
 "use client";
+import LayerNav from "../../../LayerNav";
+import MobileWorkspaceLinks from "../../../MobileWorkspaceLinks";
 
 import Image from "next/image";
 import Link from "next/link";
@@ -197,7 +199,7 @@ export default function MobileLayerPerformance() {
   const flockName=flock?`${flock.farm_name} · ${flock.shed_name}`:"Commercial Layers";
   const toggle=(key:Key)=>setSelected(prev=>prev.includes(key)?prev.filter(k=>k!==key):[...prev,key]);
   return <main className={`${styles.shell} ${chartStyles.page}`}>
-    <header className={styles.header}><div className={styles.brand}><Image src="/assets/ovicore-icon.png" alt="OviCore" width={36} height={36}/><div><strong>Layer Performance</strong><span>{flockName}</span></div></div><Link className={styles.back} href="/mobile/layers/commercial">Back</Link></header>
+    <header className={styles.header}><div className={styles.brand}><Image src="/assets/ovicore-icon.png" alt="OviCore" width={36} height={36}/><div><strong>Layer Performance</strong><span>{flockName}</span></div></div><MobileWorkspaceLinks/></header>
     <div className={styles.content}>
       <p className={styles.eyebrow}>Performance</p><h1 className={styles.title}>Flock trends</h1>
       <p className={styles.detail}>Interactive flock performance across production, mortality, egg weight, feed, water and bodyweight. Rotate your phone for the full-screen graph.</p>
@@ -207,6 +209,6 @@ export default function MobileLayerPerformance() {
       <section className={styles.section}><div className={styles.card}><div className={styles.metricLine}><div><div className={styles.muted}>{chosen.label}</div><strong>{latest&&chosen.value(latest)!=null?`${Number(chosen.value(latest)).toFixed(metric==="mortality"?2:1)} ${chosen.unit}`:"—"}</strong></div><span>Last 30 records</span></div><Spark values={ordered.slice(-30).map(chosen.value)}/></div></section>
       <section className={styles.section}><div className={styles.kpis}>{defs.map(d=>{const v=latest?d.value(latest):null;return <div className={styles.card} key={d.key}><small>{d.label}</small><strong className={styles.cardValue}>{v==null?"—":Number(v).toFixed(d.key==="mortality"?2:d.key==="bodyweight"?0:1)}</strong><small>{d.unit}</small><Spark values={ordered.slice(-14).map(d.value)}/></div>;})}</div></section>
     </div>
-    <nav className={styles.tabs}><Link href="/mobile/layers/commercial"><b>⌂</b>Home</Link><Link href="/mobile/layers/commercial/daily-entry"><b>＋</b>Capture</Link><Link className={styles.active} href="/mobile/layers/commercial/performance"><b>↗</b>Graphs</Link><Link href="/mobile/layers/commercial/alerts"><b>🔔︎</b>Alerts</Link></nav>
+    <LayerNav active="Graphs"/>
   </main>;
 }
