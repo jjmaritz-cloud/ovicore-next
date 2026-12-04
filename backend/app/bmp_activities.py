@@ -52,6 +52,7 @@ def activate(snapshot, hatch, today, previous, actor, timestamp):
             records.append(dict(id=str(uuid4()), version_id=snapshot['id'], version=snapshot['version'],
                 title=title, category=category, instructions=task.get('instructions',''),
                 responsible=task.get('responsible','Farm Manager'), schedule_type=mode,
+                reminder_policy=reminder_policy(task),
                 start_date=first.isoformat(), due_date=due.isoformat(), status='pending',
                 generated_at=timestamp, generated_by=actor))
             keys.add(key)
@@ -71,3 +72,79 @@ def complete(state, activity_id, actual, today, actor, timestamp, comments):
     record.update(status='completed', actual_date=actual.isoformat(), signed_at=timestamp,
                   signed_by=actor, comments=comments)
     return {**state, 'records': records}
+
+
+def reminder_policy(task):
+    """Copy configuration from the assigned immutable version, not the latest BMP."""
+    return {"enabled": task.get("reminder_enabled", False),
+            "lead_days": task.get("reminder_lead_days", 0),
+            "on_due": task.get("remind_on_due", True),
+            "overdue": task.get("remind_overdue", False),
+            "escalation_after_days": task.get("escalation_after_days"),
+            "escalation_role": task.get("escalation_role")}
+
+
+def resolve_policy(record, snapshot, history, hatch):
+    """Legacy records: recover only an exact, unambiguous original-version match."""
+    if "reminder_policy" in record:
+        return record["reminder_policy"]
+    if not hatch:
+        return None
+    versions = [snapshot] + [entry.get(key) for entry in (history or [])
+                             for key in ("previous", "assigned")]
+    version = next((v for v in versions if v and v.get("id") == record.get("version_id")), None)
+    if not version:
+        return None
+    matches = []
+    for task in version.get("tasks", []):
+        if not task.get("requires_signoff", True):
+            continue
+        mode = task.get("schedule_type", "once")
+        if (task.get("category"), task.get("title", "").strip().casefold(), mode) != (
+                record.get("category"), record.get("title", "").strip().casefold(), record.get("schedule_type")):
+            continue
+        try:
+            start = int(task["age_day"])
+            end = int(task.get("end_age_day") if task.get("end_age_day") is not None else start)
+            age = (date.fromisoformat(record["start_date"]) - hatch).days
+            interval = int(task.get("interval_days") or 0)
+            eligible = (start <= age <= end and interval > 0 and (age-start) % interval == 0) if mode == "recurring" else age == start
+            due = hatch + timedelta(days=end if mode == "range" else age)
+            if eligible and due.isoformat() == record["due_date"]:
+                matches.append(reminder_policy(task))
+        except (ValueError, TypeError, KeyError, OverflowError):
+            continue
+    return matches[0] if len(matches) == 1 else None
+
+
+def notification_state(record, policy, today):
+    """One derived notification per task; no persistent duplicates or delivery claims.
+
+    Advance notice is relative to window start; due notice is on window end.
+    Escalation threshold counts calendar days after the due date.
+    """
+    result = {"reminder_status": "none", "escalation_due": False,
+              "escalation_role": None, "escalation_due_date": None,
+              "policy_resolved": policy is not None, "days_overdue": 0}
+    if record["status"] != "pending":
+        return result
+    start = date.fromisoformat(record["start_date"])
+    due = date.fromisoformat(record["due_date"])
+    late = (today - due).days
+    result["days_overdue"] = max(0, late)
+    if not policy or not policy.get("enabled"):
+        return result
+    lead = policy.get("lead_days", 0)
+    if isinstance(lead, int) and 0 < lead <= 365 and 0 < (start-today).days <= lead:
+        result["reminder_status"] = "advance"
+    elif today == due and policy.get("on_due"):
+        result["reminder_status"] = "due"
+    elif late > 0 and policy.get("overdue"):
+        result["reminder_status"] = "overdue"
+    threshold = policy.get("escalation_after_days")
+    role = policy.get("escalation_role")
+    if isinstance(threshold, int) and 1 <= threshold <= 365 and isinstance(role, str) and role.strip():
+        result["escalation_role"] = role.strip()
+        result["escalation_due_date"] = (due + timedelta(days=threshold)).isoformat()
+        result["escalation_due"] = late >= threshold
+    return result

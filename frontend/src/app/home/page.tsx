@@ -288,12 +288,12 @@ const modules: ModuleCard[] = [
   },
 ];
 
-type NotificationKind = "overdue" | "today" | "upcoming" | "signoff";
-type LiveActivity = { id: string; title: string; category: string; instructions: string; responsible: string; version: number; start_date: string; due_date: string; display_status: "overdue" | "due" | "upcoming"; company_id: number; flock_id: number; flock_code: string; kind: "rearing" | "commercial"; production_type: string; farm_name: string; shed_name: string };
+type NotificationKind = "overdue" | "today" | "upcoming" | "signoff" | "escalation";
+type LiveActivity = { id: string; title: string; category: string; instructions: string; responsible: string; version: number; start_date: string; due_date: string; display_status: "overdue" | "due" | "upcoming"; company_id: number; flock_id: number; flock_code: string; kind: "rearing" | "commercial"; production_type: string; farm_name: string; shed_name: string; reminder_status?: "none" | "advance" | "due" | "overdue"; escalation_due?: boolean; escalation_role?: string | null; escalation_due_date?: string | null; policy_resolved?: boolean; days_overdue?: number };
 type LiveResponse = { today: string; items: LiveActivity[]; issues: {flock_code: string; message: string}[] };
 type LiveCompany = { id: number; company_name: string; active: boolean };
-const statusLabels: Record<NotificationKind, string> = {overdue: "Overdue", today: "Due / in progress", upcoming: "Upcoming", signoff: "Awaiting sign-off"};
-const notificationKind = (item: LiveActivity): Exclude<NotificationKind,"signoff"> => item.display_status === "due" ? "today" : item.display_status;
+const statusLabels: Record<NotificationKind, string> = {overdue: "Overdue", today: "Due / in progress", upcoming: "Upcoming", signoff: "Awaiting sign-off", escalation: "Escalation due"};
+const notificationKind = (item: LiveActivity): Exclude<NotificationKind,"signoff" | "escalation"> => item.display_status === "due" ? "today" : item.display_status;
 // Use the API's operational date, not the browser's local timezone.
 function notificationBannerStatus(live: LiveResponse | null, error: string) {
   if (!live || error) return { tone: "neutral", dueSoon: 0 };
@@ -506,10 +506,10 @@ export default function HomePage() {
     return ()=>{controller.abort();window.clearInterval(interval);window.removeEventListener("focus",focus);};
   },[companyId,refresh]);
   function changeCompany(id:number|null){setLive(null);setError("");setSignError("");setSuccess("");setSelected(null);setCompanyId(id);setLoading(!!id);setNotificationFilter("all");setShowAllNotifications(false);if(id)window.localStorage.setItem("ovicore_selected_company_id",String(id));}
-  const notifications=live?.items ?? [];
-  const counts={overdue:notifications.filter(x=>x.display_status==="overdue").length,today:notifications.filter(x=>x.display_status==="due").length,upcoming:notifications.filter(x=>x.display_status==="upcoming").length,signoff:notifications.filter(x=>x.display_status!=="upcoming").length};
+  const notifications=[...(live?.items ?? [])].sort((a,b)=>Number(!!b.escalation_due)-Number(!!a.escalation_due)||Number(b.display_status==="overdue")-Number(a.display_status==="overdue")||Number(b.reminder_status!==undefined&&b.reminder_status!=="none")-Number(a.reminder_status!==undefined&&a.reminder_status!=="none")||a.due_date.localeCompare(b.due_date));
+  const counts={escalation:notifications.filter(x=>x.escalation_due).length,overdue:notifications.filter(x=>x.display_status==="overdue").length,today:notifications.filter(x=>x.display_status==="due").length,upcoming:notifications.filter(x=>x.display_status==="upcoming").length,signoff:notifications.filter(x=>x.display_status!=="upcoming").length};
   const banner = notificationBannerStatus(live, error);
-  const matching=notifications.filter(x=>notificationFilter==="all" || (notificationFilter==="signoff" ? x.display_status!=="upcoming" : notificationKind(x)===notificationFilter));
+  const matching=notifications.filter(x=>notificationFilter==="all" || (notificationFilter==="signoff" ? x.display_status!=="upcoming" : notificationFilter==="escalation" ? !!x.escalation_due : notificationKind(x)===notificationFilter));
   const visibleNotifications=showAllNotifications?matching:matching.slice(0,5);
   function review(item:LiveActivity){setSelected(item);setActual(live?.today??"");setComments("");setConfirmed(false);setSignError("");setSuccess("");}
   async function signOff(){
@@ -630,6 +630,7 @@ export default function HomePage() {
               <span>{live ? banner.dueSoon : "—"} Due within 7 days</span>
               <span>{live ? counts.upcoming : "—"} Upcoming</span>
               <span>{live ? counts.signoff : "—"} Sign-offs</span>
+              <span>{live ? counts.escalation : "—"} Escalation due</span>
             </span>
             <span className="home-notification-banner-action">
               {notificationsOpen ? "Hide notifications" : "Show notifications"}
@@ -672,6 +673,7 @@ export default function HomePage() {
                       { key: "today", label: "Due / in progress", icon: CalendarDays },
                       { key: "upcoming", label: "Upcoming", icon: Clock3 },
                       { key: "signoff", label: "Sign-offs", icon: CheckCircle2 },
+                      { key: "escalation", label: "Escalation due", icon: AlertTriangle },
                     ] as const).map(({ key, label, icon: Icon }) => (
                       <button
                         type="button"
@@ -699,7 +701,7 @@ export default function HomePage() {
                       return <div key={item.id}>
                         <div className={`home-notification-row home-notification-row-${kind}`}>
                           <span className="home-notification-row-icon"><Icon size={17} aria-hidden="true"/></span>
-                          <strong>{item.title}<small className="home-live-meta">BMP v{item.version} · {item.flock_code}</small></strong>
+                          <strong>{item.title}<small className="home-live-meta">BMP v{item.version} · {item.flock_code}</small>{item.escalation_due && <small className="home-live-meta" style={{color:"#b42318"}}>Escalation due · {item.escalation_role} (recipient not assigned)</small>}{!item.escalation_due && item.reminder_status && item.reminder_status!=="none" && <small className="home-live-meta">{item.reminder_status==="advance"?"Advance reminder":item.reminder_status==="due"?"Due-date reminder":"Overdue reminder"}</small>}{item.policy_resolved===false && <small className="home-live-meta">Reminder configuration needs review</small>}</strong>
                           <span className="home-notification-row-location">{item.farm_name} / {item.shed_name}<small className="home-live-meta">{item.production_type}</small></span>
                           <span className="home-notification-row-due">{auDate(item.due_date)}</span>
                           <span className="home-notification-row-status">{kind==="today" && item.due_date===live?.today ? "Due today" : statusLabels[kind]}</span>
@@ -708,7 +710,7 @@ export default function HomePage() {
                       </div>;
                     })}
                     {matching.length>5 && <button type="button" className="home-notification-show-more" onClick={()=>setShowAllNotifications(v=>!v)}>{showAllNotifications?"Show fewer activities":`Show all ${matching.length} activities`} <ChevronDown size={15}/></button>}
-                    <p className="home-notification-disclaimer">Due within 7 days includes activities in progress and upcoming activities starting within the next seven days. Summary counts may overlap. Sign-offs are the due and overdue subset, not additional notifications. Activities refresh automatically while this page is open. Completion records the authenticated account. External escalation delivery is not yet enabled.</p>
+                    <p className="home-notification-disclaimer">Due within 7 days includes activities in progress and upcoming activities starting within the next seven days. Summary counts may overlap. Sign-offs are the due and overdue subset, not additional notifications. Activities refresh automatically while this page is open. Completion records the authenticated account. Escalation due indicates the configured threshold has been reached, not that a recipient has been notified. Recipient role routing and external delivery are not enabled.</p>
                   </div>
                 </div>
               </div>

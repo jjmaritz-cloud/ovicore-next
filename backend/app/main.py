@@ -1277,14 +1277,18 @@ def bmp_auto_sync(flock, user):
 
 def bmp_activity_response(flock, user):
     state = flock.bmp_activity_state or {}
-    today = bmp_today().isoformat()
+    today_date = bmp_today()
+    today = today_date.isoformat()
     version = (flock.bmp_snapshot or {}).get("id")
     records = []
     for record in state.get("records", []):
         status = record["status"]
         if status == "pending":
             status = "overdue" if record["due_date"] < today else "due" if record["start_date"] <= today else "upcoming"
-        records.append({**record, "display_status": status})
+        policy = bmp_ops.resolve_policy(record, flock.bmp_snapshot,
+            flock.bmp_assignment_history, flock.hatch_date)
+        notification = bmp_ops.notification_state(record, policy, today_date)
+        records.append({**record, "display_status": status, **notification})
     return {"records": records, "today": today, "activated_version_id": state.get("version_id"),
             "can_activate": False,
             "can_complete": bmp_operational_open(flock), "version_changed": bool(state and state.get("version_id") != version)}
