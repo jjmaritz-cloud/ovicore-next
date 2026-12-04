@@ -57,12 +57,13 @@ export default function MobileCommercialLayersHome(){
         <div className={styles.card}><small>Attention</small><strong className={styles.cardValue}>{attention}</strong></div>
       </div>
       <section className={styles.section}><div className={styles.grid}>
+        <Link className={styles.card} href="/mobile/layers/commercial/alerts"><strong>Notifications &amp; BMP</strong><small>Overdue, due and upcoming activities.</small></Link>
         <Link className={styles.card} href="/mobile/layers/commercial/flocks"><strong>Layer Flocks</strong><small>Current flock position, age, birds, production and status.</small></Link>
         <Link className={styles.card} href="/mobile/layers/commercial/daily-entry"><strong>Daily House Card</strong><small>Enter mortality, feed, water, bodyweight, eggs and quality.</small></Link>
         <Link className={styles.card} href="/mobile/layers/commercial/performance"><strong>Performance</strong><small>Review production, mortality, feed, water and bodyweight trends.</small></Link>
         <Link className={styles.card} href="/mobile/layers/commercial/intelligence"><strong>Farm Intelligence</strong><small>Priority signals, sparklines and welfare early warning.</small></Link>
       </div></section>
     </div>
-    <nav className={styles.tabs}><Link className={styles.active} href="/mobile/layers/commercial"><b>⌂</b>Home</Link><Link href="/mobile/layers/commercial/flocks"><b>▦</b>Flocks</Link><Link href="/mobile/layers/commercial/daily-entry"><b>＋</b>Entry</Link><Link href="/mobile/layers/commercial/performance"><b>↗</b>Performance</Link><Link href="/mobile/layers/commercial/intelligence"><b>◉</b>Insights</Link></nav>
+    <nav className={styles.tabs}><Link className={styles.active} href="/mobile/layers/commercial"><b>⌂</b>Home</Link><Link href="/mobile/layers/commercial/daily-entry"><b>＋</b>Capture</Link><Link href="/mobile/layers/commercial/performance"><b>↗</b>Graphs</Link><Link href="/mobile/layers/commercial/alerts"><b>⚠</b>Alerts</Link></nav>
   </main>;
 }

@@ -21,7 +21,13 @@ import {
 } from "../../lib/mobileHouseSheetDb";
 
 import styles from "./mobile.module.css";
+import BmpAlerts from "./BmpAlerts";
 
+function mobileDate(date = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Sydney", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(date);
+  const get = (type: string) => parts.find(p => p.type === type)?.value;
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
 const API_BASE = "";
 const API_REQUEST_TIMEOUT_MS = 15000;
 
@@ -172,7 +178,7 @@ type PerformanceRecord = {
   last_saved_at?: string | null;
 };
 
-type MobileTab = "home" | "entry" | "capture" | "insights" | "more";
+type MobileTab = "home" | "entry" | "capture" | "insights" | "more" | "captureMenu" | "alerts";
 type EntryStage = "select" | "form" | "saved";
 
 type EntryForm = {
@@ -472,7 +478,7 @@ function buildFarmOverviews(
   plans: DemandPlan[],
   records: PerformanceRecord[],
 ): FarmOverview[] {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = mobileDate();
   const sheds = plans.map((plan) =>
     buildShedOverview(plan, records, today),
   );
@@ -531,7 +537,7 @@ function buildFarmOverviews(
 
 const blankForm = (): EntryForm => ({
   placement_plan_id: "",
-  entry_date: new Date().toISOString().slice(0, 10),
+  entry_date: mobileDate(),
   opening_birds: "",
   mortality_front: "",
   mortality_middle: "",
@@ -754,7 +760,7 @@ function calculateAgeDays(
 
 function ageLabel(
   plan: DemandPlan,
-  entryDate = new Date().toISOString().slice(0, 10),
+  entryDate = mobileDate(),
 ) {
   return `Age ${calculateAgeDays(plan.placement_date, entryDate)} days`;
 }
@@ -1792,7 +1798,7 @@ export default function MobileBroilerApp() {
   }, [online, pendingCount, syncDrafts]);
 
   const managerInsights = useMemo(() => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = mobileDate();
     const activePlanIds = new Set(
       plans.map((plan) => plan.id),
     );
@@ -2651,7 +2657,7 @@ export default function MobileBroilerApp() {
           <button
             type="button"
             className={styles.notificationButton}
-            aria-label="Sync status"
+            aria-label="Profile and sync status"
             onClick={() => setTab("more")}
           >
             ◔
@@ -2687,6 +2693,29 @@ export default function MobileBroilerApp() {
           />
         )}
 
+        {tab === "captureMenu" && (
+          <div className={styles.mobileActionGrid}>
+            <ScreenTitle eyebrow="DAILY CAPTURE" title="Capture data" detail="Choose how to record your house sheet." />
+            <button className={styles.primaryButton} onClick={() => { setEntryStage("select"); setTab("entry"); }}>Manual daily entry</button>
+            <button className={styles.secondaryButton} onClick={() => setTab("capture")}>Photograph paper house sheet</button>
+          </div>
+        )}
+        {tab === "alerts" && (
+          <>
+            <ScreenTitle eyebrow="NOTIFICATIONS" title="Alerts" detail="Review production exceptions and outstanding BMP activities." />
+            <p>Broiler BMP tasks are not yet supported by the BMP activity API.</p>
+            <h2>Broiler performance and reporting</h2>
+            {loading || dataRefreshing ? <p>Refreshing production records…</p> : !online ? <p>Offline: exceptions below are based on cached data.</p> : null}
+            {buildFarmOverviews(plans.filter(p => ["placed", "growing"].includes((p.status ?? "").trim().toLowerCase())), records).flatMap(farm => farm.sheds.flatMap(shed => shed.exceptions.map(exception => (
+              <div className={styles.shedCard} key={`${shed.plan.id}-${exception.metric}`}>
+                <div className={styles.shedMain}><strong>{exception.label}</strong><span>{farm.farmName} · {shed.plan.shed_name}</span><small>{exception.detail}</small></div>
+                <button type="button" className={styles.secondaryButton} onClick={() => exception.metric === "reporting" ? openEntryForPlan(shed.plan.id) : setTab("insights")}>Review</button>
+              </div>
+            ))))}
+            <h2>Layer BMP tasks</h2>
+            <BmpAlerts companyId={companyId} />
+          </>
+        )}
         {tab === "entry" && (
           <>
             {entryStage === "select" && (
@@ -2735,9 +2764,7 @@ export default function MobileBroilerApp() {
                       ...blankForm(),
                       placement_plan_id:
                         current.placement_plan_id,
-                      entry_date: next
-                        .toISOString()
-                        .slice(0, 10),
+                      entry_date: `${next.getFullYear()}-${String(next.getMonth()+1).padStart(2,"0")}-${String(next.getDate()).padStart(2,"0")}`,
                     }));
                     setEntryStage("form");
                   }}
@@ -2807,33 +2834,9 @@ export default function MobileBroilerApp() {
             setTab("home");
           }}
         />
-        <NavButton
-          active={tab === "entry"}
-          label="Record"
-          icon="＋"
-          onClick={() => {
-            setEntryStage("select");
-            setTab("entry");
-          }}
-        />
-        <NavButton
-          active={tab === "capture"}
-          label="Capture"
-          icon="▣"
-          onClick={() => setTab("capture")}
-        />
-        <NavButton
-          active={tab === "insights"}
-          label="Performance"
-          icon="↗"
-          onClick={() => setTab("insights")}
-        />
-        <NavButton
-          active={tab === "more"}
-          label="More"
-          icon="•••"
-          onClick={() => setTab("more")}
-        />
+        <NavButton active={["entry", "capture", "captureMenu"].includes(tab)} label="Capture" icon="＋" onClick={() => setTab("captureMenu")} />
+        <NavButton active={tab === "insights"} label="Graphs" icon="↗" onClick={() => setTab("insights")} />
+        <NavButton active={tab === "alerts"} label="Alerts" icon="⚠" onClick={() => setTab("alerts")} />
       </nav>
     </main>
   );
@@ -3091,7 +3094,7 @@ function ShedDetailScreen({
       <ScreenTitle
         eyebrow="SHED ROOT CAUSE"
         title={shed.plan.shed_name ?? "Shed"}
-        detail={`${farm.farmName} · ${shed.plan.cycle_code ?? "Active cycle"} · Age ${calculateAgeDays(shed.plan.placement_date, new Date().toISOString().slice(0, 10))} days`}
+        detail={`${farm.farmName} · ${shed.plan.cycle_code ?? "Active cycle"} · Age ${calculateAgeDays(shed.plan.placement_date, mobileDate())} days`}
       />
 
       <section className={`${styles.rootCauseHero} ${styles[`severity${shed.severity[0].toUpperCase()}${shed.severity.slice(1)}`]}`}>

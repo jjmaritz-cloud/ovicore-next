@@ -3126,3 +3126,6 @@
 .operationsHome .statusBlocks { gap: 2px; }
 .operationsHome .statusBlock { padding: 2px 1px; min-height: 36px; font-size: 11px !important; }
 @media (max-width: 340px) { .operationsHome .statusFarmRow { grid-template-columns: 1fr; } .operationsHome .statusFarmName { display: flex; } }
+
+.bottomNav { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.mobileActionGrid { display:grid; gap:12px; }
