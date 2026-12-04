@@ -17,7 +17,7 @@ def activate(snapshot, hatch, today, previous, actor, timestamp):
     records = [dict(r) for r in state.get('records', [])]
     for r in records:
         # Retain completed and already due activities; replace future activities only.
-        if r['status'] == 'pending' and r['start_date'] > today.isoformat():
+        if r['status'] == 'pending' and r['start_date'] > today.isoformat() and not r.get('deadline_extensions'):
             r.update(status='superseded', superseded_at=timestamp, superseded_by=actor)
     retained = [r for r in records if r['status'] != 'superseded']
     keys = {(r['category'], r['title'].strip().casefold(), r['start_date']) for r in retained}
@@ -110,7 +110,7 @@ def resolve_policy(record, snapshot, history, hatch):
             interval = int(task.get("interval_days") or 0)
             eligible = (start <= age <= end and interval > 0 and (age-start) % interval == 0) if mode == "recurring" else age == start
             due = hatch + timedelta(days=end if mode == "range" else age)
-            if eligible and due.isoformat() == record["due_date"]:
+            if eligible and due.isoformat() == record.get("original_due_date", record["due_date"]):
                 matches.append(reminder_policy(task))
         except (ValueError, TypeError, KeyError, OverflowError):
             continue
@@ -148,3 +148,28 @@ def notification_state(record, policy, today):
         result["escalation_due_date"] = (due + timedelta(days=threshold)).isoformat()
         result["escalation_due"] = late >= threshold
     return result
+
+
+def extend_deadline(state, activity_id, expected_due, revised_due, today, actor, timestamp, reason):
+    """Approve a flock-specific deadline extension; never modify the BMP snapshot.
+
+    Original start remains valid for completion; this is not a rescheduled start.
+    Stale requests and repeated submissions must not overwrite another approval.
+    """
+    if not state or not reason.strip():
+        raise ValueError('An existing activity and approval reason are required')
+    records = [dict(r) for r in state['records']]
+    record = next((r for r in records if r['id'] == activity_id), None)
+    if record is None or record['status'] != 'pending':
+        raise ValueError('Activity is not pending; reload the register')
+    current_due = date.fromisoformat(record['due_date'])
+    if current_due != expected_due:
+        raise ValueError('Deadline changed; refresh activities before approving')
+    if revised_due <= current_due or revised_due < today:
+        raise ValueError('Revised deadline must be later than the existing deadline and not in the past')
+    history = list(record.get('deadline_extensions', []))
+    history.append(dict(previous_due_date=current_due.isoformat(), revised_due_date=revised_due.isoformat(),
+                        reason=reason.strip(), approved_by=actor, approved_at=timestamp))
+    record.update(original_due_date=record.get('original_due_date', record['due_date']),
+                  due_date=revised_due.isoformat(), deadline_extensions=history)
+    return {**state, 'records': records}

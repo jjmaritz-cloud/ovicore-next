@@ -1796,3 +1796,12 @@ class BMPActivityCompletionIn(BaseModel):
     actual_date: date
     confirmed: bool
     comments: str = Field(default="", max_length=4000)
+
+
+class BMPDeadlineExtensionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    activity_id: str = Field(min_length=36, max_length=36)
+    expected_due_date: date
+    revised_due_date: date
+    reason: str = Field(min_length=1, max_length=1000)
+    confirmed: bool

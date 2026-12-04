@@ -289,7 +289,7 @@ const modules: ModuleCard[] = [
 ];
 
 type NotificationKind = "overdue" | "today" | "upcoming" | "signoff" | "escalation";
-type LiveActivity = { id: string; title: string; category: string; instructions: string; responsible: string; version: number; start_date: string; due_date: string; display_status: "overdue" | "due" | "upcoming"; company_id: number; flock_id: number; flock_code: string; kind: "rearing" | "commercial"; production_type: string; farm_name: string; shed_name: string; reminder_status?: "none" | "advance" | "due" | "overdue"; escalation_due?: boolean; escalation_role?: string | null; escalation_due_date?: string | null; policy_resolved?: boolean; days_overdue?: number };
+type LiveActivity = { id: string; title: string; category: string; instructions: string; responsible: string; version: number; start_date: string; due_date: string; display_status: "overdue" | "due" | "upcoming"; company_id: number; flock_id: number; flock_code: string; kind: "rearing" | "commercial"; production_type: string; farm_name: string; shed_name: string; reminder_status?: "none" | "advance" | "due" | "overdue"; escalation_due?: boolean; escalation_role?: string | null; escalation_due_date?: string | null; policy_resolved?: boolean; days_overdue?: number; can_extend_deadline?: boolean; original_due_date?: string; deadline_extensions?: {previous_due_date:string; revised_due_date:string; reason:string; approved_by:{account_name?:string}; approved_at:string}[] };
 type LiveResponse = { today: string; items: LiveActivity[]; issues: {flock_code: string; message: string}[] };
 type LiveCompany = { id: number; company_name: string; active: boolean };
 const statusLabels: Record<NotificationKind, string> = {overdue: "Overdue", today: "Due / in progress", upcoming: "Upcoming", signoff: "Awaiting sign-off", escalation: "Escalation due"};
@@ -472,6 +472,7 @@ export default function HomePage() {
   const [loading,setLoading] = useState(true);
   const [selected,setSelected] = useState<LiveActivity|null>(null);
   const [actual,setActual] = useState("");
+  const [extensionMode,setExtensionMode] = useState(false);
   const [comments,setComments] = useState("");
   const [confirmed,setConfirmed] = useState(false);
   const [saving,setSaving] = useState(false);
@@ -511,7 +512,13 @@ export default function HomePage() {
   const banner = notificationBannerStatus(live, error);
   const matching=notifications.filter(x=>notificationFilter==="all" || (notificationFilter==="signoff" ? x.display_status!=="upcoming" : notificationFilter==="escalation" ? !!x.escalation_due : notificationKind(x)===notificationFilter));
   const visibleNotifications=showAllNotifications?matching:matching.slice(0,5);
-  function review(item:LiveActivity){setSelected(item);setActual(live?.today??"");setComments("");setConfirmed(false);setSignError("");setSuccess("");}
+  function review(item:LiveActivity, extend=false){setExtensionMode(extend);setSelected(item);setActual(live?.today??"");setComments("");setConfirmed(false);setSignError("");setSuccess("");}
+  async function approveExtension(){
+    if(!selected||!live||saving||!confirmed||!selected.can_extend_deadline||!actual||actual<=selected.due_date||actual<live.today||!comments.trim()||selected.company_id!==companyId)return;
+    setSaving(true);setSignError("");
+    try{await liveRequest(`/api/bmp/layer-activities/${selected.kind}/${selected.flock_id}/extend-deadline?company_id=${selected.company_id}`,"POST",{activity_id:selected.id,expected_due_date:selected.due_date,revised_due_date:actual,reason:comments.trim(),confirmed:true});setSuccess(`${selected.title}: deadline extension approved.`);setSelected(null);setRefresh(v=>v+1);}
+    catch(e){setSignError(e instanceof Error?e.message:"Approval failed");}finally{setSaving(false);}
+  }
   async function signOff(){
     if(!selected||!live||saving||!confirmed||actual<selected.start_date||actual>live.today||selected.company_id!==companyId)return;
     setSaving(true);setSignError("");
@@ -623,7 +630,7 @@ export default function HomePage() {
             aria-controls="home-notification-details"
             onClick={() => setNotificationsOpen((open) => !open)}
           >
-            <span className="home-notification-banner-bell"><Bell size={24} aria-hidden="true" /></span>
+            <span className="home-notification-banner-bell"><Bell size={20} aria-hidden="true" /></span>
             <span className="home-notification-banner-title">{live ? `${notifications.length} Active Notifications${live.issues.length ? " · Check required" : ""}` : loading ? "Loading notifications…" : error ? "Notifications unavailable" : companies.length ? "Select a company to view notifications" : "No accessible companies"}</span>
             <span className="home-notification-banner-counts">
               <span>{live ? counts.overdue : "—"} Overdue</span>
@@ -658,13 +665,21 @@ export default function HomePage() {
                 {error && <p className="home-live-error" role="alert">{error}</p>}
                 {success && <p className="home-live-success" role="status">{success}</p>}
                 {live?.issues.map((issue,i)=><p className="home-live-error" key={i}>{issue.flock_code}: {issue.message}</p>)}
-                {selected && <section id="home-live-signoff" className="home-live-signoff" aria-label="Activity sign-off">
+                {selected && <section id="home-live-signoff" className="home-live-signoff" aria-label={extensionMode?"Approve deadline extension":"Activity sign-off"}>
                   <h3>{selected.title}</h3><p>{selected.farm_name} / {selected.shed_name} · {selected.flock_code} · BMP v{selected.version}</p><p>{selected.instructions}</p><p>Scheduled: {auDate(selected.start_date)}{selected.start_date!==selected.due_date?` – ${auDate(selected.due_date)}`:""}</p>
                   {signError && <p className="home-live-error" role="alert">{signError}</p>}
+                  {extensionMode ? <>
+                    <p>Approve a revised deadline for this flock only. Original BMP and completion history remain unchanged.</p>
+                    <label>Revised deadline<input type="date" value={actual} min={live?.today} disabled={saving} onChange={e=>setActual(e.target.value)}/></label>
+                    <label>Approval reason<textarea value={comments} maxLength={1000} rows={3} disabled={saving} onChange={e=>setComments(e.target.value)}/></label>
+                    <label className="home-live-confirm"><input type="checkbox" checked={confirmed} disabled={saving} onChange={e=>setConfirmed(e.target.checked)}/> I approve this deadline extension.</label>
+                    <div className="home-live-row-actions"><button type="button" disabled={saving||!live||!confirmed||!actual||actual<=selected.due_date||actual<live.today||!comments.trim()} onClick={()=>void approveExtension()}>{saving?"Saving…":"Approve extension"}</button><button type="button" disabled={saving} onClick={()=>setSelected(null)}>Cancel</button></div>
+                  </> : <>
                   <label>Actual completion date<input type="date" value={actual} min={selected.start_date} max={live?.today} disabled={saving} onChange={e=>setActual(e.target.value)}/></label>
                   <label>Comments / actual results<textarea value={comments} maxLength={4000} rows={3} disabled={saving} onChange={e=>setComments(e.target.value)}/></label>
                   <label className="home-live-confirm"><input type="checkbox" checked={confirmed} disabled={saving} onChange={e=>setConfirmed(e.target.checked)}/> I confirm this activity has been completed.</label>
                   <div className="home-live-row-actions"><button type="button" disabled={saving||!live||!confirmed||!actual||actual<selected.start_date||actual>live.today} onClick={()=>void signOff()}>{saving?"Saving…":"Complete and sign off"}</button><button type="button" disabled={saving} onClick={()=>setSelected(null)}>Cancel</button></div>
+                  </>}
                 </section>}
                 <div className="home-notification-frame-body">
                   <div className="home-notification-summary" aria-label="Filter live notifications">
@@ -703,10 +718,11 @@ export default function HomePage() {
                           <span className="home-notification-row-icon"><Icon size={17} aria-hidden="true"/></span>
                           <strong>{item.title}<small className="home-live-meta">BMP v{item.version} · {item.flock_code}</small>{item.escalation_due && <small className="home-live-meta" style={{color:"#b42318"}}>Escalation due · {item.escalation_role} (recipient not assigned)</small>}{!item.escalation_due && item.reminder_status && item.reminder_status!=="none" && <small className="home-live-meta">{item.reminder_status==="advance"?"Advance reminder":item.reminder_status==="due"?"Due-date reminder":"Overdue reminder"}</small>}{item.policy_resolved===false && <small className="home-live-meta">Reminder configuration needs review</small>}</strong>
                           <span className="home-notification-row-location">{item.farm_name} / {item.shed_name}<small className="home-live-meta">{item.production_type}</small></span>
-                          <span className="home-notification-row-due">{auDate(item.due_date)}</span>
+                          <span className="home-notification-row-due">{auDate(item.due_date)}{item.original_due_date && <small className="home-live-meta">Original: {auDate(item.original_due_date)}</small>}</span>
                           <span className="home-notification-row-status">{kind==="today" && item.due_date===live?.today ? "Due today" : statusLabels[kind]}</span>
                         </div>
-                        <div className="home-live-row-actions">{item.display_status!=="upcoming" && <button type="button" disabled={saving} onClick={()=>review(item)}>Sign off</button>}<Link href={`/layers/${item.kind}/flocks?company_id=${item.company_id}`}>Flock register</Link></div>
+                        {Boolean(item.deadline_extensions?.length) && <details className="home-live-meta" style={{padding:"4px 10px"}}><summary>Deadline approval history</summary>{item.deadline_extensions?.map((entry,i)=><p key={i}>{auDate(entry.previous_due_date)} → {auDate(entry.revised_due_date)} · {entry.approved_by.account_name ?? "Administrator"} · {entry.approved_at} · {entry.reason}</p>)}</details>}
+                        <div className="home-live-row-actions">{item.display_status!=="upcoming" && <button type="button" disabled={saving} onClick={()=>review(item)}>Sign off</button>}{item.can_extend_deadline && <button type="button" disabled={saving} onClick={()=>review(item,true)}>Extend deadline</button>}<Link href={`/layers/${item.kind}/flocks?company_id=${item.company_id}`}>Flock register</Link></div>
                       </div>;
                     })}
                     {matching.length>5 && <button type="button" className="home-notification-show-more" onClick={()=>setShowAllNotifications(v=>!v)}>{showAllNotifications?"Show fewer activities":`Show all ${matching.length} activities`} <ChevronDown size={15}/></button>}
@@ -819,17 +835,18 @@ export default function HomePage() {
         @media (max-width:900px) { .home-header-actions { justify-content:flex-start; } .home-header-actions .home-module-search { max-width:none; } }
         @media (max-width:480px) { .home-header-actions .home-module-search { flex-basis:100%; } .home-logout-button { margin-left:auto; } }
         /* In-flow notifications accordion: intentionally not a flyout or overlay. */
-        .home-notifications { width: 100%; margin: 13px 0 19px; }
-        .home-notification-banner { display: flex; align-items: center; gap: 16px; width: 100%; min-height: 66px; border-radius: 16px; padding: 11px 16px; border: 2px solid #e7ac37; background: linear-gradient(105deg,#a42714,#dc3c20 55%,#b52719); color: white; box-shadow: 0 5px 17px rgba(154,46,29,.16); text-align: left; cursor: pointer; }
-        .home-notification-banner-urgent { background: linear-gradient(100deg, #a10e18, #df2b26 52%, #b4111d); box-shadow: 0 7px 19px rgba(163,25,30,.19); }
+        .home-notifications { width: 100%; margin: 4px 0; }
+        .home-notifications + .home-module-section { margin-top: 4px !important; }
+        .home-notification-banner { display: flex; align-items: center; gap: 16px; width: 100%; min-height: 44px; border-radius: 12px; padding: 6px 12px; border: 2px solid #e7ac37; background: linear-gradient(105deg,#a42714,#dc3c20 55%,#b52719); color: white; box-shadow: 0 5px 17px rgba(154,46,29,.16); text-align: left; cursor: pointer; }
+        .home-notification-banner-urgent { background: linear-gradient(100deg, #a10e18, #df2b26 52%, #b4111d); box-shadow: 0 3px 9px rgba(163,25,30,.14); }
         .home-notification-banner:hover { filter: brightness(1.035); }
         .home-notification-banner:focus-visible, .home-notification-stat:focus-visible, .home-notification-show-more:focus-visible { outline: 3px solid #0c947e; outline-offset: 3px; }
-        .home-notification-banner-bell { display:flex; align-items:center; justify-content:center; flex:0 0 42px; width:42px; height:42px; border:1px solid #ffe6b0; border-radius:50%; color:#fff4cb; background:rgba(255,255,255,.09); }
+        .home-notification-banner-bell { display:flex; align-items:center; justify-content:center; flex:0 0 30px; width:30px; height:30px; border:1px solid #ffe6b0; border-radius:50%; color:#fff4cb; background:rgba(255,255,255,.09); }
         .home-notification-banner-title { font-weight:900; font-size: clamp(15px,1.5vw,22px); line-height:1.2; white-space:nowrap; }
         .home-notification-demo-label { font-size:10px; border-radius:5px; padding:3px 5px; background:rgba(255,255,255,.19); vertical-align:middle; letter-spacing:.06em; }
         .home-notification-banner-counts { display:flex; align-items:center; gap:0; flex-wrap:wrap; font-size:12px; font-weight:800; }
         .home-notification-banner-counts span { border-left:1px solid rgba(255,255,255,.45); padding:0 12px; }
-        .home-notification-banner-action { margin-left:auto; display:flex; align-items:center; justify-content:center; gap:8px; padding:10px 12px; flex-shrink:0; border-radius:10px; background:#fff; color:#8f2020; font-size:12px; font-weight:900; white-space:nowrap; }
+        .home-notification-banner-action { margin-left:auto; display:flex; align-items:center; justify-content:center; gap:8px; padding:6px 10px; flex-shrink:0; border-radius:10px; background:#fff; color:#8f2020; font-size:12px; font-weight:900; white-space:nowrap; }
         /* Ease the banner and chevron separately from the expanding page flow. */
         .home-notification-banner { transition: box-shadow .26s ease, filter .26s ease, border-color .26s ease; }
         .home-notification-banner:has(+ .home-notification-expander.is-open) {
@@ -863,7 +880,7 @@ export default function HomePage() {
         /* Stagger the content reveal until the section has started unfolding.
            No position:absolute/fixed: this remains a true full-width block. */
         .home-notification-frame {
-          margin: 8px 1px 2px;
+          margin: 4px 1px 2px;
           padding: 20px;
           border-radius: 16px;
           border: 1px solid #acd6c9;
@@ -933,8 +950,8 @@ export default function HomePage() {
         .home-live-signoff h3{font-size:16px;margin:0;}.home-live-signoff p{margin:0;}.home-live-signoff label{display:grid;gap:4px;font-weight:700;}.home-live-signoff .home-live-confirm{display:flex;align-items:center;gap:6px;}.home-live-signoff textarea{width:100%;resize:vertical;}
         .home-live-error,.home-live-success{margin:6px 5px;padding:10px;border-radius:8px;font-size:12px;background:#fce8e8;color:#9d2525;}.home-live-success{background:#e5f2e9;color:#16593f;}
         .home-notification-disclaimer {margin:8px 5px 0;font-size:10px;color:#6f7980;}
-        @media (max-width:950px) { .home-notification-banner {flex-wrap:wrap;gap:10px;} .home-notification-banner-counts{order:3;width:100%;padding-left:47px;} .home-notification-frame-body{grid-template-columns:1fr;} .home-notification-row{grid-template-columns:28px minmax(120px,1fr) 84px;} .home-notification-row-location{grid-column:2 / 3;} .home-notification-row-due{grid-column:3;grid-row:1;} .home-notification-row-status{grid-column:3;grid-row:2;} }
-        @media (max-width:600px) { .home-notifications{margin:10px 0;} .home-notification-banner{padding:11px;} .home-notification-banner-bell{flex-basis:34px;width:34px;height:34px;} .home-notification-banner-title{font-size:15px;} .home-notification-banner-action{margin-left:0;padding:8px;font-size:11px;} .home-notification-banner-counts{padding-left:0;font-size:10px;} .home-notification-banner-counts span{padding:0 8px 0 0;border-left:0;} .home-notification-frame{padding:12px;} .home-notification-frame-heading h2{font-size:16px;} .home-notification-frame-caption{display:none;} .home-notification-summary{gap:7px;} .home-notification-stat{min-height:69px;} }
+        @media (max-width:950px) { .home-notification-banner {flex-wrap:wrap;gap:10px;} .home-notification-banner-counts{order:3;width:100%;padding-left:40px;} .home-notification-frame-body{grid-template-columns:1fr;} .home-notification-row{grid-template-columns:28px minmax(120px,1fr) 84px;} .home-notification-row-location{grid-column:2 / 3;} .home-notification-row-due{grid-column:3;grid-row:1;} .home-notification-row-status{grid-column:3;grid-row:2;} }
+        @media (max-width:600px) { .home-notifications{margin:4px 0;} .home-notification-banner{padding:6px 10px;} .home-notification-banner-bell{flex-basis:34px;width:34px;height:34px;} .home-notification-banner-title{font-size:15px;} .home-notification-banner-action{margin-left:0;padding:8px;font-size:11px;} .home-notification-banner-counts{padding-left:0;font-size:10px;} .home-notification-banner-counts span{padding:0 8px 0 0;border-left:0;} .home-notification-frame{padding:12px;} .home-notification-frame-heading h2{font-size:16px;} .home-notification-frame-caption{display:none;} .home-notification-summary{gap:7px;} .home-notification-stat{min-height:69px;} }
         @media (prefers-reduced-motion:reduce) {
           .home-notification-expander, .home-notification-frame,
           .home-notification-banner, .home-notification-banner-action svg,

@@ -1288,7 +1288,8 @@ def bmp_activity_response(flock, user):
         policy = bmp_ops.resolve_policy(record, flock.bmp_snapshot,
             flock.bmp_assignment_history, flock.hatch_date)
         notification = bmp_ops.notification_state(record, policy, today_date)
-        records.append({**record, "display_status": status, **notification})
+        records.append({**record, "display_status": status, **notification,
+                        "can_extend_deadline": bool(status in ("upcoming", "due", "overdue") and bmp_operational_open(flock) and (user.is_global_admin or user.is_company_admin))})
     return {"records": records, "today": today, "activated_version_id": state.get("version_id"),
             "can_activate": False,
             "can_complete": bmp_operational_open(flock), "version_changed": bool(state and state.get("version_id") != version)}
@@ -1495,6 +1496,23 @@ def bmp_complete_layer(kind: str, flock_id: int, company_id: int, payload: schem
     try:
         flock.bmp_activity_state = bmp_ops.complete(flock.bmp_activity_state, payload.activity_id,
             payload.actual_date, bmp_today(), bmp_actor(current_user), datetime.utcnow().isoformat() + "Z", payload.comments)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    db.commit()
+    return bmp_activity_response(flock, current_user)
+
+
+@app.post("/api/bmp/layer-activities/{kind}/{flock_id}/extend-deadline")
+def bmp_extend_layer_deadline(kind: str, flock_id: int, company_id: int, payload: schemas.BMPDeadlineExtensionIn,
+        current_user: models.AppUser = Depends(get_current_user), db: Session = Depends(get_db)):
+    flock, _ = layer_bmp_target(db, current_user, company_id, kind, flock_id, lock=True, admin_only=True)
+    if not bmp_operational_open(flock) or not payload.confirmed:
+        raise HTTPException(409, "Active flock and explicit approval required")
+    bmp_auto_sync(flock, current_user)
+    try:
+        flock.bmp_activity_state = bmp_ops.extend_deadline(flock.bmp_activity_state, payload.activity_id,
+            payload.expected_due_date, payload.revised_due_date, bmp_today(), bmp_actor(current_user),
+            datetime.utcnow().isoformat() + "Z", payload.reason)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     db.commit()
