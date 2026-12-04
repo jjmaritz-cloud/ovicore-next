@@ -421,16 +421,26 @@ function ModuleCardView({
 }
 
 function CompactActivityRows({item,kind,Icon,open,today,saving,onToggle,onReview}:{item:LiveActivity;kind:ReturnType<typeof notificationKind>;Icon:LucideIcon;open:boolean;today?:string;saving:boolean;onToggle:()=>void;onReview:(item:LiveActivity,extend?:boolean)=>void}) {
+  function selectAction(value:string) {
+    if(value==="signoff" && item.display_status!=="upcoming" && !saving) onReview(item);
+    else if(value==="extend" && item.can_extend_deadline && !saving) onReview(item,true);
+    else if(value==="details") onToggle();
+  }
   return <>
     <tr className={`home-compact-row home-compact-row-${kind}`}>
       <td><span className="home-compact-title"><Icon size={16} aria-hidden="true"/><strong>{item.title}</strong></span></td>
       <td>{item.farm_name} / {item.shed_name}</td>
       <td className="home-compact-date">{auDate(item.due_date)}</td>
       <td><span className={`home-compact-status home-compact-status-${item.escalation_due?"overdue":kind}`}>{item.escalation_due?"Escalation due":kind==="today"&&item.due_date===today?"Due today":statusLabels[kind]}</span></td>
-      <td><button type="button" className="home-compact-action" aria-expanded={open} aria-label={`Actions for ${item.title}, ${item.shed_name}`} onClick={onToggle}>Actions <ChevronDown size={13} aria-hidden="true"/></button></td>
+      <td><select className="home-compact-action home-compact-selector" aria-label={`Actions for ${item.title}, ${item.shed_name}`} value="" onChange={event=>{const value=event.currentTarget.value; if(value==="flock") { window.location.assign(`/layers/${item.kind}/flocks?company_id=${item.company_id}`); } else { selectAction(value); }}}>
+        <option value="" disabled>Actions</option>
+        {item.display_status!=="upcoming"&&<option value="signoff" disabled={saving}>Sign off</option>}
+        {item.can_extend_deadline&&<option value="extend" disabled={saving}>Extend deadline</option>}
+        <option value="details">{open?"Hide activity details":"View activity details / history"}</option>
+        <option value="flock">Open flock register</option>
+      </select></td>
     </tr>
     {open && <tr><td colSpan={5} className="home-compact-detail"><div className="home-compact-action-panel">
-      <div className="home-compact-actions">{item.display_status!=="upcoming"&&<button type="button" disabled={saving} onClick={()=>onReview(item)}>Sign off</button>}{item.can_extend_deadline&&<button type="button" disabled={saving} onClick={()=>onReview(item,true)}>Extend deadline</button>}<Link href={`/layers/${item.kind}/flocks?company_id=${item.company_id}`}>Open flock register</Link></div>
       <div className="home-compact-meta">{item.production_type} · BMP v{item.version} · {item.flock_code}{item.original_due_date&&<> · Original deadline: {auDate(item.original_due_date)}</>}{item.escalation_due&&<> · Escalation due: {item.escalation_role??"Role not specified"} (recipient not assigned)</>}{item.reminder_status&&item.reminder_status!=="none"&&<> · {item.reminder_status==="advance"?"Advance reminder":item.reminder_status==="due"?"Due-date reminder":"Overdue reminder"}</>}{item.policy_resolved===false&&<> · Reminder configuration needs review</>}</div>
       {Boolean(item.deadline_extensions?.length)&&<details className="home-compact-history"><summary>Deadline approval history</summary>{item.deadline_extensions?.map((entry,i)=><p key={i}>{auDate(entry.previous_due_date)} → {auDate(entry.revised_due_date)} · {entry.approved_by.account_name??"Administrator"} · {entry.approved_at} · {entry.reason}</p>)}</details>}
     </div></td></tr>}
@@ -1289,7 +1299,8 @@ export default function HomePage() {
         .home-compact-status-overdue {background:#ffe0e1;color:#ad1520;}
         .home-compact-status-today {background:#fff0d9;color:#aa5305;}
         .home-compact-action {display:inline-flex;align-items:center;gap:5px;border:1px solid #b6d1c5;background:white;color:#07543f;border-radius:6px;padding:5px 9px;font:inherit;font-weight:700;cursor:pointer;white-space:nowrap;}
-        .home-compact-action[aria-expanded=true] {background:#e5f2e9;}
+        .home-compact-selector {display:inline-block;width:112px;max-width:100%;min-height:30px;appearance:auto;padding:5px 8px;}
+        .home-compact-selector:focus-visible {outline:2px solid #147a54;outline-offset:2px;}
         .home-compact-detail {background:#f0f7f3;}
         .home-compact-action-panel {display:grid;gap:6px;padding:4px 0;}
         .home-compact-actions {display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
