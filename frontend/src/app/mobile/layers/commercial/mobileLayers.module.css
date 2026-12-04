@@ -5,5 +5,3 @@
 .shell{font-size:13px;line-height:1.4;-webkit-text-size-adjust:100%;text-size-adjust:100%}.shell .header{padding:7px 10px;min-height:44px}.shell .brand strong{font-size:15px}.shell .content{padding:9px}.shell .title{font-size:22px}.shell .card{padding:9px}.shell .section{margin-top:9px}.shell .tabs b{font-size:18px}.shell .tabs a{font-size:11px}
 
 .shell{padding-bottom:calc(76px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));box-sizing:border-box}.shell .header{padding:calc(7px + var(--safe-area-inset-top, env(safe-area-inset-top, 0px))) 10px 7px;gap:6px;box-sizing:border-box}.shell .brand{min-width:0;gap:6px}.shell .brand img{width:28px;height:28px}.shell .brand strong{font-size:15px;line-height:1.2}
-
-.shell{padding-left:var(--ovi-safe-left,env(safe-area-inset-left,0px));padding-right:var(--ovi-safe-right,env(safe-area-inset-right,0px));}
