@@ -6,12 +6,8 @@ import { useEffect, useMemo, useState } from "react";
 import {
   Bird,
   Bell,
-  CalendarDays,
   ChevronDown,
   ClipboardCheck,
-  AlertTriangle,
-  CheckCircle2,
-  Clock3,
   Syringe,
   Sun,
   Wheat,
@@ -424,6 +420,23 @@ function ModuleCardView({
   );
 }
 
+function CompactActivityRows({item,kind,Icon,open,today,saving,onToggle,onReview}:{item:LiveActivity;kind:ReturnType<typeof notificationKind>;Icon:LucideIcon;open:boolean;today?:string;saving:boolean;onToggle:()=>void;onReview:(item:LiveActivity,extend?:boolean)=>void}) {
+  return <>
+    <tr className={`home-compact-row home-compact-row-${kind}`}>
+      <td><span className="home-compact-title"><Icon size={16} aria-hidden="true"/><strong>{item.title}</strong></span></td>
+      <td>{item.farm_name} / {item.shed_name}</td>
+      <td className="home-compact-date">{auDate(item.due_date)}</td>
+      <td><span className={`home-compact-status home-compact-status-${item.escalation_due?"overdue":kind}`}>{item.escalation_due?"Escalation due":kind==="today"&&item.due_date===today?"Due today":statusLabels[kind]}</span></td>
+      <td><button type="button" className="home-compact-action" aria-expanded={open} aria-label={`Actions for ${item.title}, ${item.shed_name}`} onClick={onToggle}>Actions <ChevronDown size={13} aria-hidden="true"/></button></td>
+    </tr>
+    {open && <tr><td colSpan={5} className="home-compact-detail"><div className="home-compact-action-panel">
+      <div className="home-compact-actions">{item.display_status!=="upcoming"&&<button type="button" disabled={saving} onClick={()=>onReview(item)}>Sign off</button>}{item.can_extend_deadline&&<button type="button" disabled={saving} onClick={()=>onReview(item,true)}>Extend deadline</button>}<Link href={`/layers/${item.kind}/flocks?company_id=${item.company_id}`}>Open flock register</Link></div>
+      <div className="home-compact-meta">{item.production_type} · BMP v{item.version} · {item.flock_code}{item.original_due_date&&<> · Original deadline: {auDate(item.original_due_date)}</>}{item.escalation_due&&<> · Escalation due: {item.escalation_role??"Role not specified"} (recipient not assigned)</>}{item.reminder_status&&item.reminder_status!=="none"&&<> · {item.reminder_status==="advance"?"Advance reminder":item.reminder_status==="due"?"Due-date reminder":"Overdue reminder"}</>}{item.policy_resolved===false&&<> · Reminder configuration needs review</>}</div>
+      {Boolean(item.deadline_extensions?.length)&&<details className="home-compact-history"><summary>Deadline approval history</summary>{item.deadline_extensions?.map((entry,i)=><p key={i}>{auDate(entry.previous_due_date)} → {auDate(entry.revised_due_date)} · {entry.approved_by.account_name??"Administrator"} · {entry.approved_at} · {entry.reason}</p>)}</details>}
+    </div></td></tr>}
+  </>;
+}
+
 export default function HomePage() {
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState("");
@@ -463,7 +476,7 @@ export default function HomePage() {
 
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notificationFilter, setNotificationFilter] = useState<"all" | NotificationKind>("all");
-  const [showAllNotifications, setShowAllNotifications] = useState(false);
+  const [openActivity, setOpenActivity] = useState<string | null>(null);
   const [companies,setCompanies] = useState<LiveCompany[]>([]);
   const [companyId,setCompanyId] = useState<number|null>(null);
   const [live,setLive] = useState<LiveResponse|null>(null);
@@ -506,13 +519,13 @@ export default function HomePage() {
     const focus=()=>void load();window.addEventListener("focus",focus);
     return ()=>{controller.abort();window.clearInterval(interval);window.removeEventListener("focus",focus);};
   },[companyId,refresh]);
-  function changeCompany(id:number|null){setLive(null);setError("");setSignError("");setSuccess("");setSelected(null);setCompanyId(id);setLoading(!!id);setNotificationFilter("all");setShowAllNotifications(false);if(id)window.localStorage.setItem("ovicore_selected_company_id",String(id));}
-  const notifications=[...(live?.items ?? [])].sort((a,b)=>Number(!!b.escalation_due)-Number(!!a.escalation_due)||Number(b.display_status==="overdue")-Number(a.display_status==="overdue")||Number(b.reminder_status!==undefined&&b.reminder_status!=="none")-Number(a.reminder_status!==undefined&&a.reminder_status!=="none")||a.due_date.localeCompare(b.due_date));
+  function changeCompany(id:number|null){setLive(null);setError("");setSignError("");setSuccess("");setSelected(null);setCompanyId(id);setLoading(!!id);setNotificationFilter("all");setOpenActivity(null);if(id)window.localStorage.setItem("ovicore_selected_company_id",String(id));}
+  const notifications=[...(live?.items ?? [])].sort((a,b)=>Number(!!b.escalation_due)-Number(!!a.escalation_due)||Number(b.display_status==="overdue")-Number(a.display_status==="overdue")||Number(b.display_status==="due")-Number(a.display_status==="due")||Number(b.reminder_status!==undefined&&b.reminder_status!=="none")-Number(a.reminder_status!==undefined&&a.reminder_status!=="none")||a.due_date.localeCompare(b.due_date));
   const counts={escalation:notifications.filter(x=>x.escalation_due).length,overdue:notifications.filter(x=>x.display_status==="overdue").length,today:notifications.filter(x=>x.display_status==="due").length,upcoming:notifications.filter(x=>x.display_status==="upcoming").length,signoff:notifications.filter(x=>x.display_status!=="upcoming").length};
   const banner = notificationBannerStatus(live, error);
   const matching=notifications.filter(x=>notificationFilter==="all" || (notificationFilter==="signoff" ? x.display_status!=="upcoming" : notificationFilter==="escalation" ? !!x.escalation_due : notificationKind(x)===notificationFilter));
-  const visibleNotifications=showAllNotifications?matching:matching.slice(0,5);
-  function review(item:LiveActivity, extend=false){setExtensionMode(extend);setSelected(item);setActual(live?.today??"");setComments("");setConfirmed(false);setSignError("");setSuccess("");}
+
+  function review(item:LiveActivity, extend=false){setOpenActivity(null);setExtensionMode(extend);setSelected(item);setActual(live?.today??"");setComments("");setConfirmed(false);setSignError("");setSuccess("");}
   async function approveExtension(){
     if(!selected||!live||saving||!confirmed||!selected.can_extend_deadline||!actual||actual<=selected.due_date||actual<live.today||!comments.trim()||selected.company_id!==companyId)return;
     setSaving(true);setSignError("");
@@ -681,53 +694,25 @@ export default function HomePage() {
                   <div className="home-live-row-actions"><button type="button" disabled={saving||!live||!confirmed||!actual||actual<selected.start_date||actual>live.today} onClick={()=>void signOff()}>{saving?"Saving…":"Complete and sign off"}</button><button type="button" disabled={saving} onClick={()=>setSelected(null)}>Cancel</button></div>
                   </>}
                 </section>}
-                <div className="home-notification-frame-body">
-                  <div className="home-notification-summary" aria-label="Filter live notifications">
-                    {([
-                      { key: "overdue", label: "Overdue", icon: AlertTriangle },
-                      { key: "today", label: "Due / in progress", icon: CalendarDays },
-                      { key: "upcoming", label: "Upcoming", icon: Clock3 },
-                      { key: "signoff", label: "Sign-offs", icon: CheckCircle2 },
-                      { key: "escalation", label: "Escalation due", icon: AlertTriangle },
-                    ] as const).map(({ key, label, icon: Icon }) => (
-                      <button
-                        type="button"
-                        key={key}
-                        className={`home-notification-stat home-notification-stat-${key}${notificationFilter === key ? " is-selected" : ""}`}
-                        aria-pressed={notificationFilter === key}
-                        onClick={() => { setNotificationFilter((current) => current === key ? "all" : key); setShowAllNotifications(false); }}
-                      >
-                        <strong>{live ? counts[key] : "—"}</strong>
-                        <Icon size={20} aria-hidden="true" />
-                        <span>{label}</span>
-                      </button>
+                <div className="home-compact-register">
+                  <div className="home-compact-filters" aria-label="Filter live notifications">
+                    {([ {key:"all",label:"All"}, {key:"overdue",label:"Overdue"}, {key:"today",label:"Due / in progress"}, {key:"upcoming",label:"Upcoming"}, {key:"escalation",label:"Escalation due"} ] as const).map(({key,label})=>(
+                      <button type="button" key={key} className={`home-compact-filter home-compact-${key}`} aria-pressed={notificationFilter===key} onClick={()=>{setNotificationFilter(key);setOpenActivity(null);}}>{label} <strong>{live?(key==="all"?notifications.length:counts[key]):"—"}</strong></button>
                     ))}
+                    <details className="home-compact-help"><summary>Info</summary><p>Due within 7 days includes activities in progress and upcoming activities starting within the next seven days. Sign-offs are a subset of due and overdue tasks, not additional notifications. Counts may overlap. Activities refresh while this page is open. Escalation due means the configured threshold has been reached; recipient routing and external delivery are not enabled.</p></details>
                   </div>
-                  <div className="home-notification-list">
-                    <div className="home-notification-list-heading">
-                      <strong>{notificationFilter === "all" ? "All active activities" : statusLabels[notificationFilter]}</strong>
-                      {notificationFilter !== "all" && <button type="button" onClick={() => setNotificationFilter("all")}>Show all categories</button>}
-                    </div>
-                    {!live && !error && <p className="home-notification-disclaimer">{loading ? "Loading authorised activities…" : "Select a company to view its activities."}</p>}
-                    {live && !matching.length && <p className="home-live-success">No activities in this view.</p>}
-                    {visibleNotifications.map(item=>{
+                  {!live && !error && <p className="home-notification-disclaimer">{loading ? "Loading authorised activities…" : "Select a company to view its activities."}</p>}
+                  {live && !matching.length && <p className="home-live-success">No activities in this view.</p>}
+                  {matching.length>0 && <div className="home-compact-scroll" tabIndex={0} aria-label="Activity register">
+                    <table className="home-compact-table"><thead><tr><th scope="col">Activity</th><th scope="col">Farm / shed</th><th scope="col">Due date</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead><tbody>
+                    {matching.map(item=>{
                       const kind=notificationKind(item);
+                      const rowKey=`${item.company_id}:${item.kind}:${item.flock_id}:${item.id}`;
                       const Icon=item.category==="vaccination"?Syringe:item.category==="lighting"?Sun:item.category==="nutrition"?Wheat:ClipboardCheck;
-                      return <div key={item.id}>
-                        <div className={`home-notification-row home-notification-row-${kind}`}>
-                          <span className="home-notification-row-icon"><Icon size={17} aria-hidden="true"/></span>
-                          <strong>{item.title}<small className="home-live-meta">BMP v{item.version} · {item.flock_code}</small>{item.escalation_due && <small className="home-live-meta" style={{color:"#b42318"}}>Escalation due · {item.escalation_role} (recipient not assigned)</small>}{!item.escalation_due && item.reminder_status && item.reminder_status!=="none" && <small className="home-live-meta">{item.reminder_status==="advance"?"Advance reminder":item.reminder_status==="due"?"Due-date reminder":"Overdue reminder"}</small>}{item.policy_resolved===false && <small className="home-live-meta">Reminder configuration needs review</small>}</strong>
-                          <span className="home-notification-row-location">{item.farm_name} / {item.shed_name}<small className="home-live-meta">{item.production_type}</small></span>
-                          <span className="home-notification-row-due">{auDate(item.due_date)}{item.original_due_date && <small className="home-live-meta">Original: {auDate(item.original_due_date)}</small>}</span>
-                          <span className="home-notification-row-status">{kind==="today" && item.due_date===live?.today ? "Due today" : statusLabels[kind]}</span>
-                        </div>
-                        {Boolean(item.deadline_extensions?.length) && <details className="home-live-meta" style={{padding:"4px 10px"}}><summary>Deadline approval history</summary>{item.deadline_extensions?.map((entry,i)=><p key={i}>{auDate(entry.previous_due_date)} → {auDate(entry.revised_due_date)} · {entry.approved_by.account_name ?? "Administrator"} · {entry.approved_at} · {entry.reason}</p>)}</details>}
-                        <div className="home-live-row-actions">{item.display_status!=="upcoming" && <button type="button" disabled={saving} onClick={()=>review(item)}>Sign off</button>}{item.can_extend_deadline && <button type="button" disabled={saving} onClick={()=>review(item,true)}>Extend deadline</button>}<Link href={`/layers/${item.kind}/flocks?company_id=${item.company_id}`}>Flock register</Link></div>
-                      </div>;
+                      return <CompactActivityRows key={rowKey} item={item} kind={kind} Icon={Icon} open={openActivity===rowKey} today={live?.today} saving={saving} onToggle={()=>setOpenActivity(current=>current===rowKey?null:rowKey)} onReview={review}/>;
                     })}
-                    {matching.length>5 && <button type="button" className="home-notification-show-more" onClick={()=>setShowAllNotifications(v=>!v)}>{showAllNotifications?"Show fewer activities":`Show all ${matching.length} activities`} <ChevronDown size={15}/></button>}
-                    <p className="home-notification-disclaimer">Due within 7 days includes activities in progress and upcoming activities starting within the next seven days. Summary counts may overlap. Sign-offs are the due and overdue subset, not additional notifications. Activities refresh automatically while this page is open. Completion records the authenticated account. Escalation due indicates the configured threshold has been reached, not that a recipient has been notified. Recipient role routing and external delivery are not enabled.</p>
-                  </div>
+                    </tbody></table>
+                  </div>}
                 </div>
               </div>
             </div>
@@ -1277,7 +1262,44 @@ export default function HomePage() {
             0 16px 36px rgba(8, 115, 90, 0.2),
             inset 0 0 0 1px rgba(255, 255, 255, 0.9) !important;
         }
-      `}</style>
+      
+        .home-notification-frame {padding:12px 16px;}
+        .home-notification-frame-header {margin-bottom:4px;}
+        .home-notification-frame-icon {width:32px;height:32px;}
+        .home-notification-frame-heading h2 {font-size:17px;}
+        .home-live-toolbar {padding:4px 0 8px;}
+        .home-compact-filters {display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 8px;}
+        .home-compact-filter {border:1px solid #ccdcd6;background:white;color:#174a3d;border-radius:7px;padding:6px 10px;font-size:12px;font-weight:700;cursor:pointer;}
+        .home-compact-filter strong {margin-left:5px;}
+        .home-compact-filter[aria-pressed=true] {background:#07543f;color:white;border-color:#07543f;}
+        .home-compact-overdue:not([aria-pressed=true]),.home-compact-escalation:not([aria-pressed=true]) {color:#ad1520;}
+        .home-compact-help {margin-left:auto;font-size:11px;color:#49635a;max-width:100%;}
+        .home-compact-help summary,.home-compact-history summary {cursor:pointer;text-decoration:underline;}
+        .home-compact-help p {max-width:540px;margin:5px 0;line-height:1.4;}
+        .home-compact-scroll {max-height:320px;overflow:auto;border:1px solid #dae6e1;border-radius:8px;}
+        .home-compact-table {width:100%;min-width:620px;border-collapse:separate;border-spacing:0;text-align:left;font-size:12px;color:#283d40;}
+        .home-compact-table th {position:sticky;top:0;z-index:1;background:#edf5f1;color:#174a3d;font-weight:800;padding:7px 10px;white-space:nowrap;}
+        .home-compact-table td {padding:6px 10px;border-bottom:1px solid #e0e8e7;vertical-align:middle;}
+        .home-compact-table th:last-child,.home-compact-table td:last-child:not([colspan]) {text-align:right;}
+        .home-compact-title {display:flex;gap:8px;align-items:center;}
+        .home-compact-title svg {color:#147a54;flex-shrink:0;}
+        .home-compact-date {white-space:nowrap;font-weight:700;}
+        .home-compact-row-overdue .home-compact-date {color:#b91c1c;}
+        .home-compact-status {white-space:nowrap;border-radius:999px;padding:3px 8px;font-size:11px;font-weight:700;background:#eaf4ff;color:#2555a3;}
+        .home-compact-status-overdue {background:#ffe0e1;color:#ad1520;}
+        .home-compact-status-today {background:#fff0d9;color:#aa5305;}
+        .home-compact-action {display:inline-flex;align-items:center;gap:5px;border:1px solid #b6d1c5;background:white;color:#07543f;border-radius:6px;padding:5px 9px;font:inherit;font-weight:700;cursor:pointer;white-space:nowrap;}
+        .home-compact-action[aria-expanded=true] {background:#e5f2e9;}
+        .home-compact-detail {background:#f0f7f3;}
+        .home-compact-action-panel {display:grid;gap:6px;padding:4px 0;}
+        .home-compact-actions {display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+        .home-compact-actions button {border:1px solid #b6d1c5;border-radius:6px;background:#07543f;color:white;padding:6px 10px;font:inherit;font-weight:700;cursor:pointer;}
+        .home-compact-actions button:disabled {opacity:.5;cursor:not-allowed;}
+        .home-compact-actions a {color:#07543f;text-decoration:underline;font-weight:700;}
+        .home-compact-meta,.home-compact-history {font-size:11px;color:#49635a;overflow-wrap:anywhere;}
+        .home-compact-history p {margin:4px 0;}
+        @media(max-width:600px){.home-notification-frame{padding:10px;}.home-compact-help{margin-left:0;}.home-compact-scroll{max-height:300px;}}
+`}</style>
     </main>
   );
 }
