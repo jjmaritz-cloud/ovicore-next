@@ -97,7 +97,7 @@ export default function MortalityInsights({ module }: { module: Module }) {
       : currentUser?.company_id;
     if (!companyId) {
       setRows([]);
-      setError(userError || (currentUser?.is_global_admin ? "Select a company in the OviCore sidebar to view Mortality Insights." : "No company is assigned to this user."));
+      setError(userError || (currentUser?.is_global_admin ? "Select a company on OviCore Home to view Mortality Insights." : "No company is assigned to this user."));
       return;
     }
     setLoading(true); setError("");

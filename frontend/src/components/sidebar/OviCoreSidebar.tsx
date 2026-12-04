@@ -186,11 +186,6 @@ export default function OviCoreSidebar({
     setSelectedCompanyId,
   ] = useState<number | null>(null);
 
-  const [
-    companiesLoading,
-    setCompaniesLoading,
-  ] = useState(false);
-
   const [loggingOut, setLoggingOut] =
     useState(false);
 
@@ -311,7 +306,6 @@ export default function OviCoreSidebar({
         return;
       }
 
-      setCompaniesLoading(true);
 
       try {
         const response = await fetch(
@@ -430,8 +424,6 @@ export default function OviCoreSidebar({
           "Could not load companies.",
           error
         );
-      } finally {
-        setCompaniesLoading(false);
       }
     }, [
       currentUser?.is_global_admin,
@@ -506,62 +498,6 @@ export default function OviCoreSidebar({
   useEffect(() => {
     setCollapsed(true);
   }, [pathname]);
-
-  const changeCompany =
-    useCallback(
-      (companyId: number) => {
-        if (
-          !Number.isInteger(
-            companyId
-          ) ||
-          companyId <= 0
-        ) {
-          return;
-        }
-
-        setSelectedCompanyId(
-          companyId
-        );
-
-        window.localStorage.setItem(
-          SELECTED_COMPANY_STORAGE_KEY,
-          String(companyId)
-        );
-
-        const isAdminPage =
-          pathname === "/admin" ||
-          pathname.startsWith(
-            "/admin/"
-          );
-
-        const isHomePage =
-          pathname === "/home";
-
-        if (
-          isAdminPage ||
-          isHomePage
-        ) {
-          return;
-        }
-
-        const searchParams =
-          new URLSearchParams(
-            window.location.search
-          );
-
-        searchParams.set(
-          "company_id",
-          String(companyId)
-        );
-
-				window.location.href =
-					`${pathname}?${searchParams.toString()}`;
-      },
-      [
-        pathname,
-        router,
-      ]
-    );
 
   const logout =
     useCallback(async () => {
@@ -753,99 +689,6 @@ export default function OviCoreSidebar({
               </div>
             </div>
           </div>
-
-          {role ===
-            "global_admin" &&
-          companies.length > 0 ? (
-            <div
-              style={{
-                margin:
-                  "4px 10px 14px",
-                padding: "10px",
-                borderRadius:
-                  "10px",
-                background:
-                  "rgba(255, 255, 255, 0.08)",
-              }}
-            >
-              <label
-                style={{
-                  display:
-                    "block",
-                  marginBottom:
-                    "6px",
-                  color:
-                    "#dff4e9",
-                  fontSize:
-                    "10px",
-                  fontWeight:
-                    800,
-                  letterSpacing:
-                    "0.08em",
-                  textTransform:
-                    "uppercase",
-                }}
-              >
-                Working company
-              </label>
-
-              <select
-                value={
-                  selectedCompanyId ??
-                  ""
-                }
-                onChange={(
-                  event
-                ) =>
-                  changeCompany(
-                    Number(
-                      event.target
-                        .value
-                    )
-                  )
-                }
-                disabled={
-                  companiesLoading
-                }
-                style={{
-                  width: "100%",
-                  minHeight:
-                    "36px",
-                  padding:
-                    "7px 9px",
-                  borderRadius:
-                    "8px",
-                  border:
-                    "1px solid rgba(255,255,255,0.25)",
-                  background:
-                    "#ffffff",
-                  color:
-                    "#073f32",
-                  fontSize:
-                    "12px",
-                  fontWeight:
-                    700,
-                }}
-              >
-                {companies.map(
-                  (company) => (
-                    <option
-                      key={
-                        company.id
-                      }
-                      value={
-                        company.id
-                      }
-                    >
-                      {
-                        company.company_name
-                      }
-                    </option>
-                  )
-                )}
-              </select>
-            </div>
-          ) : null}
 
           <nav
             className={
