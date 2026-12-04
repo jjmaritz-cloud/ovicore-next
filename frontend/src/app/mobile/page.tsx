@@ -21,7 +21,7 @@ import {
 } from "../../lib/mobileHouseSheetDb";
 
 import styles from "./mobile.module.css";
-import BmpAlerts from "./BmpAlerts";
+import alertStyles from "./alerts.module.css";
 
 function mobileDate(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Sydney", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(date);
@@ -2700,22 +2700,17 @@ export default function MobileBroilerApp() {
             <button className={styles.secondaryButton} onClick={() => setTab("capture")}>Photograph paper house sheet</button>
           </div>
         )}
-        {tab === "alerts" && (
-          <>
-            <ScreenTitle eyebrow="NOTIFICATIONS" title="Alerts" detail="Review production exceptions and outstanding BMP activities." />
-            <p>Broiler BMP tasks are not yet supported by the BMP activity API.</p>
-            <h2>Broiler performance and reporting</h2>
-            {loading || dataRefreshing ? <p>Refreshing production records…</p> : !online ? <p>Offline: exceptions below are based on cached data.</p> : null}
-            {buildFarmOverviews(plans.filter(p => ["placed", "growing"].includes((p.status ?? "").trim().toLowerCase())), records).flatMap(farm => farm.sheds.flatMap(shed => shed.exceptions.map(exception => (
-              <div className={styles.shedCard} key={`${shed.plan.id}-${exception.metric}`}>
-                <div className={styles.shedMain}><strong>{exception.label}</strong><span>{farm.farmName} · {shed.plan.shed_name}</span><small>{exception.detail}</small></div>
-                <button type="button" className={styles.secondaryButton} onClick={() => exception.metric === "reporting" ? openEntryForPlan(shed.plan.id) : setTab("insights")}>Review</button>
-              </div>
-            ))))}
-            <h2>Layer BMP tasks</h2>
-            <BmpAlerts companyId={companyId} />
-          </>
-        )}
+        {tab === "alerts" && <section className={alertStyles.panel}>
+          <h1 className={alertStyles.title}>Alerts</h1>
+          <p className={alertStyles.notice}>Broiler BMP alerts are not available yet.</p>
+          <h2 className={alertStyles.sectionTitle}>Performance & reporting</h2>
+          {loading || dataRefreshing ? <p>Refreshing records…</p> : !online ? <p>Offline · last synced records</p> : null}
+          {(() => {
+            const active = plans.filter(p => ["placed", "growing"].includes((p.status ?? "").trim().toLowerCase()));
+            const exceptions = buildFarmOverviews(active, records).flatMap(farm => farm.sheds.flatMap(shed => shed.exceptions.map(exception => ({farm,shed,exception}))));
+            return <>{!loading && exceptions.length === 0 && <p>{active.length ? "No exceptions detected in available records." : "No active broiler flocks available."}</p>}{exceptions.map(({farm,shed,exception}) => <button type="button" className={alertStyles.taskRow} data-status={exception.severity === "critical" ? "overdue" : "due"} key={`${shed.plan.id}-${exception.metric}`} onClick={() => exception.metric === "reporting" ? openEntryForPlan(shed.plan.id) : setTab("insights")}><span><strong>{exception.label}</strong><small>{farm.farmName} · {shed.plan.shed_name}</small><small>{exception.detail}</small></span><span aria-hidden="true">›</span></button>)}</>;
+          })()}
+        </section>}
         {tab === "entry" && (
           <>
             {entryStage === "select" && (
@@ -2836,7 +2831,7 @@ export default function MobileBroilerApp() {
         />
         <NavButton active={["entry", "capture", "captureMenu"].includes(tab)} label="Capture" icon="＋" onClick={() => setTab("captureMenu")} />
         <NavButton active={tab === "insights"} label="Graphs" icon="↗" onClick={() => setTab("insights")} />
-        <NavButton active={tab === "alerts"} label="Alerts" icon="⚠" onClick={() => setTab("alerts")} />
+        <NavButton active={tab === "alerts"} label="Alerts" icon="🔔︎" onClick={() => setTab("alerts")} />
       </nav>
     </main>
   );

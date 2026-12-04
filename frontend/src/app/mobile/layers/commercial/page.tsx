@@ -64,6 +64,6 @@ export default function MobileCommercialLayersHome(){
         <Link className={styles.card} href="/mobile/layers/commercial/intelligence"><strong>Farm Intelligence</strong><small>Priority signals, sparklines and welfare early warning.</small></Link>
       </div></section>
     </div>
-    <nav className={styles.tabs}><Link className={styles.active} href="/mobile/layers/commercial"><b>⌂</b>Home</Link><Link href="/mobile/layers/commercial/daily-entry"><b>＋</b>Capture</Link><Link href="/mobile/layers/commercial/performance"><b>↗</b>Graphs</Link><Link href="/mobile/layers/commercial/alerts"><b>⚠</b>Alerts</Link></nav>
+    <nav className={styles.tabs}><Link className={styles.active} href="/mobile/layers/commercial"><b>⌂</b>Home</Link><Link href="/mobile/layers/commercial/daily-entry"><b>＋</b>Capture</Link><Link href="/mobile/layers/commercial/performance"><b>↗</b>Graphs</Link><Link href="/mobile/layers/commercial/alerts"><b>🔔︎</b>Alerts</Link></nav>
   </main>;
 }
