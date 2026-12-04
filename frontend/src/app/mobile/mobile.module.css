@@ -3135,3 +3135,5 @@
 
 /* Stage 3: preserve system-bar inset rather than overriding it with fixed padding. */
 .app .appHeader{padding:calc(4px + var(--safe-area-inset-top, env(safe-area-inset-top, 0px))) 8px 4px;min-height:52px;box-sizing:border-box}.app .notificationButton{display:inline-grid;place-items:center}.app{padding-bottom:calc(76px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));box-sizing:border-box}.app .screenTitle h1{font-size:22px;line-height:1.2}.app .screenTitle p{font-size:13px;line-height:1.4}
+
+.app{padding-left:var(--ovi-safe-left,env(safe-area-inset-left,0px));padding-right:var(--ovi-safe-right,env(safe-area-inset-right,0px));}

@@ -4,7 +4,6 @@ import Image from "next/image";
 import Link from "next/link";
 import {
   FormEvent,
-  PointerEvent,
   useCallback,
   useEffect,
   useMemo,
@@ -23,6 +22,8 @@ import {
 import styles from "./mobile.module.css";
 import alertStyles from "./alerts.module.css";
 import MobileNav from "./MobileNav";
+import PerformanceGraph from "./PerformanceGraph";
+import graphStyles from "./performanceGraph.module.css";
 import { LayoutDashboard, Settings, RefreshCw } from "lucide-react";
 
 function mobileDate(date = new Date()) {
@@ -401,7 +402,7 @@ function buildShedOverview(
   const feed = numberOrZero(todayRecord?.feed_kg);
   const water = numberOrZero(todayRecord?.water_litres);
   const waterFeedRatio =
-    feed > 0 && water > 0 ? water / feed : null;
+    feed > 0 && todayRecord?.water_litres != null ? water / feed : null;
 
   const exceptions: ShedException[] = [];
 
@@ -2786,7 +2787,6 @@ export default function MobileBroilerApp() {
 
         {tab === "insights" && (
           <InsightsScreen
-            managerInsights={managerInsights}
             plans={plans}
             records={records}
           />
@@ -3148,7 +3148,6 @@ type PerformanceMetric =
   | "water"
   | "waterFeed";
 
-type PerformanceRange = 7 | 14 | 30 | "all";
 
 const performanceMetricOptions: {
   value: PerformanceMetric;
@@ -3171,8 +3170,6 @@ const performanceMetricOptions: {
 function FlockPerformanceCharts({ shed }: { shed: ShedOverview }) {
   const [metric, setMetric] =
     useState<PerformanceMetric>("bodyweight");
-  const [range, setRange] =
-    useState<PerformanceRange>(14);
   const [standardRows, setStandardRows] =
     useState<PerformanceStandardRow[]>(() =>
       readStandardsCache(),
@@ -3297,12 +3294,14 @@ function FlockPerformanceCharts({ shed }: { shed: ShedOverview }) {
       if (exact) return exact;
     }
 
-    return breedStandards[0] ?? null;
+    return null;
   }, [availableStandards, shed.plan.breed, shed.plan.breed_code]);
 
   const chart = useMemo(() => {
     let cumulativeMortality = 0;
     let cumulativeFeed = 0;
+    let hasMortality = true;
+    let hasFeed = true;
     let previousWeight: number | null = null;
     let previousWeightAge: number | null = null;
     const placedBirds =
@@ -3324,6 +3323,9 @@ function FlockPerformanceCharts({ shed }: { shed: ShedOverview }) {
         numberOrZero(record.closing_birds) ||
         numberOrZero(record.opening_birds);
 
+      const mortalityRecorded = [record.mortality_birds, record.mortality_front, record.mortality_middle, record.mortality_back, record.mortality_other].some(v => typeof v === "number" && Number.isFinite(v));
+      hasMortality = hasMortality && mortalityRecorded;
+      hasFeed = hasFeed && record.feed_kg != null;
       cumulativeMortality += mortality;
       cumulativeFeed += feed;
 
@@ -3333,7 +3335,7 @@ function FlockPerformanceCharts({ shed }: { shed: ShedOverview }) {
           ? currentWeight * birds
           : null;
       const cumulativeFcr =
-        liveWeightKg !== null && liveWeightKg > 0 && cumulativeFeed > 0
+        hasFeed && liveWeightKg !== null && liveWeightKg > 0 && cumulativeFeed > 0
           ? cumulativeFeed / liveWeightKg
           : null;
       const livability =
@@ -3380,11 +3382,11 @@ function FlockPerformanceCharts({ shed }: { shed: ShedOverview }) {
           break;
         case "mortality":
           actual =
-            opening > 0 ? (mortality / opening) * 100 : null;
+            mortalityRecorded && opening > 0 ? (mortality / opening) * 100 : null;
           break;
         case "cumulativeMortality":
           actual =
-            placedBirds > 0
+            hasMortality && placedBirds > 0
               ? (cumulativeMortality / placedBirds) * 100
               : null;
           break;
@@ -3406,7 +3408,7 @@ function FlockPerformanceCharts({ shed }: { shed: ShedOverview }) {
           break;
         case "waterFeed":
           actual =
-            feed > 0 && water > 0 ? water / feed : null;
+            feed > 0 && record.water_litres != null ? water / feed : null;
           break;
       }
 
@@ -3423,8 +3425,7 @@ function FlockPerformanceCharts({ shed }: { shed: ShedOverview }) {
       };
     });
 
-    const data =
-      range === "all" ? allData : allData.slice(-range);
+    const data = allData;
 
     const config: Record<
       PerformanceMetric,
@@ -3495,396 +3496,11 @@ function FlockPerformanceCharts({ shed }: { shed: ShedOverview }) {
   }, [
     metric,
     orderedHistory,
-    range,
     selectedStandard,
     shed.plan,
   ]);
 
-  return (
-    <section className={styles.performanceWorkspace}>
-      <div className={styles.sectionHeading}>
-        <div>
-          <small>FLOCK PERFORMANCE</small>
-          <h2>Performance graph</h2>
-        </div>
-      </div>
-
-      <UnifiedPerformanceChart
-        title={chart.title}
-        unit={chart.unit}
-        decimals={chart.decimals}
-        emptyMessage={chart.empty}
-        data={chart.data}
-        metric={metric}
-        range={range}
-        onMetricChange={setMetric}
-        onRangeChange={setRange}
-        standardName={selectedStandard?.name ?? null}
-      />
-    </section>
-  );
-}
-
-function UnifiedPerformanceChart({
-  title,
-  unit,
-  decimals,
-  emptyMessage,
-  data,
-  metric,
-  range,
-  onMetricChange,
-  onRangeChange,
-  standardName,
-}: {
-  title: string;
-  unit: string;
-  decimals: number;
-  emptyMessage: string;
-  data: {
-    key: string;
-    label: string;
-    actual: number | null;
-    standard: number | null;
-  }[];
-  metric: PerformanceMetric;
-  range: PerformanceRange;
-  onMetricChange: (value: PerformanceMetric) => void;
-  onRangeChange: (value: PerformanceRange) => void;
-  standardName: string | null;
-}) {
-  const numeric = data.flatMap((item) =>
-    [item.actual, item.standard].filter(
-      (value): value is number =>
-        value !== null && Number.isFinite(value),
-    ),
-  );
-  const rawMax = numeric.length ? Math.max(...numeric) : 1;
-  const rawMin = numeric.length ? Math.min(...numeric) : 0;
-  const padding = Math.max((rawMax - rawMin) * 0.14, 0.05);
-  const min = Math.max(0, rawMin - padding);
-  const max = rawMax + padding;
-  const span = Math.max(0.1, max - min);
-
-  const pointFor = (
-    value: number | null,
-    index: number,
-  ) => {
-    if (value === null) return null;
-    const x =
-      data.length <= 1
-        ? 50
-        : (index / (data.length - 1)) * 100;
-    const y = 88 - ((value - min) / span) * 72;
-    return { x, y };
-  };
-
-  const actualCoordinates = data
-    .map((item, index) => {
-      const point = pointFor(item.actual, index);
-      return point ? { ...point, dataIndex: index } : null;
-    })
-    .filter(
-      (
-        point,
-      ): point is { x: number; y: number; dataIndex: number } =>
-        point !== null,
-    );
-  const standardCoordinates = data
-    .map((item, index) => {
-      const point = pointFor(item.standard, index);
-      return point ? { ...point, dataIndex: index } : null;
-    })
-    .filter(
-      (
-        point,
-      ): point is { x: number; y: number; dataIndex: number } =>
-        point !== null,
-    );
-  const actualPoints = actualCoordinates
-    .map((point) => `${point.x},${point.y}`)
-    .join(" ");
-  const standardPoints = standardCoordinates
-    .map((point) => `${point.x},${point.y}`)
-    .join(" ");
-  const areaPoints =
-    actualCoordinates.length > 0
-      ? `0,92 ${actualPoints} 100,92`
-      : "";
-  const latestIndex = [...data]
-    .map((item, index) => ({ item, index }))
-    .reverse()
-    .find(({ item }) => item.actual !== null)?.index ?? -1;
-  const [selectedIndex, setSelectedIndex] = useState(latestIndex);
-
-  useEffect(() => {
-    setSelectedIndex(latestIndex);
-  }, [latestIndex, metric, range]);
-
-  const selected =
-    selectedIndex >= 0 && data[selectedIndex]?.actual !== null
-      ? data[selectedIndex]
-      : latestIndex >= 0
-        ? data[latestIndex]
-        : undefined;
-  const selectedPoint = actualCoordinates.find(
-    (point) => point.dataIndex === selectedIndex,
-  );
-  const hasStandard = standardCoordinates.length > 0;
-
-  const axisLabelStep =
-    data.length <= 8
-      ? 1
-      : data.length <= 16
-        ? 2
-        : data.length <= 32
-          ? 4
-          : Math.ceil(data.length / 8);
-
-  const selectedValue =
-    selected?.actual === null || selected?.actual === undefined
-      ? "—"
-      : `${formatDecimal(selected.actual, decimals)} ${unit}`;
-
-  const selectedStandardValue =
-    selected?.standard === null || selected?.standard === undefined
-      ? null
-      : `${formatDecimal(selected.standard, decimals)} ${unit}`;
-
-  const selectedVariance =
-    selected?.actual === null ||
-    selected?.actual === undefined ||
-    selected?.standard === null ||
-    selected?.standard === undefined
-      ? null
-      : selected.actual - selected.standard;
-
-  const selectNearestPoint = (
-    event: PointerEvent<SVGSVGElement>,
-  ) => {
-    if (data.length === 0 || actualCoordinates.length === 0) return;
-
-    const bounds = event.currentTarget.getBoundingClientRect();
-    const relativeX = Math.min(
-      Math.max(event.clientX - bounds.left, 0),
-      bounds.width,
-    );
-    const approximateIndex =
-      data.length <= 1
-        ? 0
-        : Math.round((relativeX / bounds.width) * (data.length - 1));
-
-    let nearest = actualCoordinates[0];
-
-    for (const point of actualCoordinates.slice(1)) {
-      if (
-        Math.abs(point.dataIndex - approximateIndex) <
-        Math.abs(nearest.dataIndex - approximateIndex)
-      ) {
-        nearest = point;
-      }
-    }
-
-    setSelectedIndex(nearest.dataIndex);
-  };
-
-  return (
-    <article className={styles.unifiedChartCard}>
-      <div className={styles.chartControlRow}>
-        <label className={styles.metricSelect}>
-          <span>Metric</span>
-          <select
-            value={metric}
-            onChange={(event) =>
-              onMetricChange(
-                event.target.value as PerformanceMetric,
-              )
-            }
-          >
-            {performanceMetricOptions.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <div
-          className={styles.rangeButtons}
-          aria-label="Graph date range"
-        >
-          {(
-            [
-              [7, "7D"],
-              [14, "14D"],
-              [30, "30D"],
-              ["all", "All"],
-            ] as const
-          ).map(([value, label]) => (
-            <button
-              type="button"
-              key={String(value)}
-              className={
-                range === value
-                  ? styles.rangeButtonActive
-                  : ""
-              }
-              onClick={() => onRangeChange(value)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className={styles.performanceChartHeader}>
-        <div className={styles.chartSelectedSummary}>
-          <small>{title.toUpperCase()}</small>
-          <strong>{selectedValue}</strong>
-          <span>
-            {selected
-              ? `${selected.label} · ${formatDate(selected.key)}`
-              : "No entries"}
-          </span>
-          {selectedStandardValue && (
-            <div className={styles.chartComparisonValues}>
-              <span>
-                <b>Standard</b>
-                {selectedStandardValue}
-              </span>
-              {selectedVariance !== null && (
-                <span>
-                  <b>Variance</b>
-                  {selectedVariance >= 0 ? "+" : ""}
-                  {formatDecimal(selectedVariance, decimals)} {unit}
-                </span>
-              )}
-            </div>
-          )}
-        </div>
-
-        <div className={styles.chartLegend}>
-          <span>
-            <i />
-            Actual
-          </span>
-          {hasStandard && (
-            <span className={styles.standardLegend}>
-              <i />
-              {standardName ?? "Standard"}
-            </span>
-          )}
-        </div>
-      </div>
-
-      {actualCoordinates.length === 0 ? (
-        <div className={styles.emptyState}>{emptyMessage}</div>
-      ) : (
-        <div className={styles.unifiedChartPlot}>
-          <svg
-            className={styles.performanceSvg}
-            viewBox="0 0 100 100"
-            preserveAspectRatio="none"
-            aria-label={`${title} performance graph. Touch or drag across the graph to inspect a day.`}
-            onPointerDown={(event) => {
-              event.currentTarget.setPointerCapture(event.pointerId);
-              selectNearestPoint(event);
-            }}
-            onPointerMove={(event) => {
-              if (event.buttons > 0 || event.pointerType === "touch") {
-                selectNearestPoint(event);
-              }
-            }}
-          >
-            <line
-              x1="0"
-              y1="92"
-              x2="100"
-              y2="92"
-              className={styles.chartBaseline}
-              vectorEffect="non-scaling-stroke"
-            />
-            {areaPoints && (
-              <polyline
-                points={areaPoints}
-                className={styles.chartArea}
-                stroke="none"
-              />
-            )}
-            {hasStandard && standardPoints && (
-              <polyline
-                points={standardPoints}
-                className={styles.chartStandardLine}
-                fill="none"
-                vectorEffect="non-scaling-stroke"
-              />
-            )}
-            <polyline
-              points={actualPoints}
-              className={styles.chartActualLine}
-              fill="none"
-              vectorEffect="non-scaling-stroke"
-            />
-            {selectedPoint && (
-              <line
-                x1={selectedPoint.x}
-                y1="8"
-                x2={selectedPoint.x}
-                y2="92"
-                className={styles.chartSelectionLine}
-                vectorEffect="non-scaling-stroke"
-              />
-            )}
-            {actualCoordinates.map((point) => (
-              <circle
-                key={`${point.x}-${point.dataIndex}`}
-                cx={point.x}
-                cy={point.y}
-                r={point.dataIndex === selectedIndex ? "2.6" : "1.7"}
-                className={
-                  point.dataIndex === selectedIndex
-                    ? styles.chartPointSelected
-                    : styles.chartPoint
-                }
-                vectorEffect="non-scaling-stroke"
-              />
-            ))}
-          </svg>
-
-          <div
-            className={styles.performanceAxis}
-            style={{
-              gridTemplateColumns: `repeat(${Math.max(data.length, 1)}, minmax(0, 1fr))`,
-            }}
-          >
-            {data.map((item, index) => {
-              const showLabel =
-                index === 0 ||
-                index === data.length - 1 ||
-                index % axisLabelStep === 0;
-
-              return (
-                <span key={item.key}>
-                  {showLabel ? item.label : ""}
-                </span>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      <p className={styles.landscapeHint}>
-        Rotate your phone to landscape for a full-screen graph.
-      </p>
-
-      {metric === "bodyweight" && !hasStandard && (
-        <p className={styles.standardUnavailable}>
-          No active Broilers bodyweight standard is available.
-          Import or activate a broiler standard in Admin → Standards.
-        </p>
-      )}
-    </article>
-  );
+  return <PerformanceGraph data={chart.data} metric={metric} options={performanceMetricOptions} onMetricChange={setMetric} unit={chart.unit} decimals={chart.decimals} standardName={selectedStandard?.name ?? null} weeklyMethod={["cumulativeMortality","fcr","pef","bodyweight"].includes(metric)?"last":"average"}/>;
 }
 
 function RootMetric({ label, value, detail }: { label: string; value: string; detail: string }) {
@@ -5180,181 +4796,11 @@ function paperConfidence(
 }
 
 
-function InsightsScreen({
-  managerInsights,
-  plans,
-  records,
-}: {
-  managerInsights: {
-    mortalityWatch: {
-      record: PerformanceRecord;
-      mortality: number;
-      rate: number;
-    }[];
-    mortalityRate: number;
-    waterWatch: PerformanceRecord[];
-    missing: DemandPlan[];
-  };
-  plans: DemandPlan[];
-  records: PerformanceRecord[];
-}) {
-  const farms = useMemo(
-    () => buildFarmOverviews(plans, records),
-    [plans, records],
-  );
-  const [selectedFarmName, setSelectedFarmName] = useState<string | null>(
-    farms.length === 1 ? farms[0].farmName : null,
-  );
-  const [selectedShedId, setSelectedShedId] = useState<number | null>(null);
-
-  useEffect(() => {
-    if (farms.length === 1 && !selectedFarmName) {
-      setSelectedFarmName(farms[0].farmName);
-    }
-  }, [farms, selectedFarmName]);
-
-  const selectedFarm = farms.find(
-    (farm) => farm.farmName === selectedFarmName,
-  );
-  const selectedShed = selectedFarm?.sheds.find(
-    (shed) => shed.plan.id === selectedShedId,
-  );
-
-
-  return (
-    <>
-      <ScreenTitle
-        eyebrow="INSIGHTS"
-        title="Broiler performance"
-        detail="Select a farm, then drill into a shed or flock."
-      />
-
-      <section className={styles.insightDrilldown}>
-        <div className={styles.insightSelectorHeader}>
-          <strong>{selectedFarm ? selectedFarm.farmName : "Select a farm"}</strong>
-          {selectedFarm && farms.length > 1 && (
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedFarmName(null);
-                setSelectedShedId(null);
-              }}
-            >
-              Change farm
-            </button>
-          )}
-        </div>
-
-        {!selectedFarm ? (
-          <div className={styles.insightFarmGrid}>
-            {farms.map((farm) => (
-              <button
-                type="button"
-                key={farm.farmName}
-                onClick={() => setSelectedFarmName(farm.farmName)}
-              >
-                <strong>{farm.farmName}</strong>
-                <span>{farm.sheds.length} active flocks · {formatNumber(farm.totalBirds)} birds</span>
-                <small>
-                  {farm.severity === "normal"
-                    ? "All sheds within range"
-                    : `${farm.critical + farm.warning + farm.incomplete} need review`}
-                </small>
-              </button>
-            ))}
-          </div>
-        ) : (
-          <div className={styles.insightShedChips}>
-            {selectedFarm.sheds.map((shed) => (
-              <button
-                type="button"
-                key={shed.plan.id}
-                className={selectedShedId === shed.plan.id ? styles.insightChipActive : ""}
-                onClick={() => setSelectedShedId(shed.plan.id)}
-              >
-                <strong>{shed.plan.shed_name ?? "Shed"}</strong>
-                <span>{ageLabel(shed.plan)}</span>
-              </button>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {selectedShed && (
-        <FlockPerformanceCharts shed={selectedShed} />
-      )}
-
-      <section className={styles.insightMetricGrid}>
-        <KpiCard
-          icon="!"
-          label="Mortality Watch"
-          value={formatNumber(
-            managerInsights.mortalityWatch.length,
-          )}
-          detail="At or above 0.50%"
-          warning={
-            managerInsights.mortalityWatch.length > 0
-          }
-        />
-        <KpiCard
-          icon="≈"
-          label="Water / Feed"
-          value={formatNumber(
-            managerInsights.waterWatch.length,
-          )}
-          detail="Ratio exceptions"
-          warning={
-            managerInsights.waterWatch.length > 0
-          }
-        />
-      </section>
-
-      <div className={styles.sectionHeading}>
-        <div>
-          <small>TOP SHEDS</small>
-          <h2>Mortality exceptions</h2>
-        </div>
-      </div>
-
-      <section className={styles.rankCard}>
-        {managerInsights.mortalityWatch.length === 0 ? (
-          <div className={styles.emptyState}>
-            No mortality exceptions today.
-          </div>
-        ) : (
-          managerInsights.mortalityWatch.map(
-            (item, index) => {
-              const plan = plans.find(
-                (candidate) =>
-                  candidate.id ===
-                  item.record.placement_plan_id,
-              );
-
-              return (
-                <div
-                  className={styles.rankRow}
-                  key={item.record.id}
-                >
-                  <b>{index + 1}</b>
-                  <div>
-                    <strong>
-                      {plan?.farm_name} ·{" "}
-                      {plan?.shed_name}
-                    </strong>
-                    <small>
-                      {plan ? `${ageLabel(plan, item.record.entry_date)} · ` : ""}
-                      {formatNumber(item.mortality)} birds
-                    </small>
-                  </div>
-                  <span>{item.rate.toFixed(2)}%</span>
-                </div>
-              );
-            },
-          )
-        )}
-      </section>
-    </>
-  );
+function InsightsScreen({plans,records}:{plans:DemandPlan[];records:PerformanceRecord[]}){
+ const farms=useMemo(()=>buildFarmOverviews(plans.filter(p=>{const status=(p.status??"").trim().toLowerCase();return !status||status==="placed"||status==="growing";}),records),[plans,records]);
+ const [farmName,setFarmName]=useState("");const [shedId,setShedId]=useState<number|null>(null);
+ const farm=farms.find(f=>f.farmName===farmName)??farms[0];const shed=farm?.sheds.find(s=>s.plan.id===shedId)??farm?.sheds[0];
+ return <><ScreenTitle eyebrow="" title="Performance graphs" detail=""/><div className={graphStyles.selector}><label>Farm<select aria-label="Farm" value={farm?.farmName??""} onChange={e=>{setFarmName(e.target.value);setShedId(null);}}>{!farms.length&&<option value="">No active farms</option>}{farms.map(f=><option key={f.farmName} value={f.farmName}>{f.farmName}</option>)}</select></label><label>Shed<select aria-label="Shed" value={shed?.plan.id??""} onChange={e=>setShedId(Number(e.target.value))}>{!farm?.sheds.length&&<option value="">No active flocks</option>}{farm?.sheds.map(s=><option key={s.plan.id} value={s.plan.id}>{s.plan.shed_name??"Shed"} · {ageLabel(s.plan)}</option>)}</select></label></div>{shed?<FlockPerformanceCharts key={shed.plan.id} shed={shed}/>:<p>No active flocks available for graphs.</p>}</>;
 }
 
 function MoreScreen({

@@ -1,4 +1,6 @@
 import type { Metadata, Viewport } from "next";
+import "./mobileInsets.css";
+import MobileInsets from "./MobileInsets";
 
 export const metadata: Metadata = {
   title: "OviCore Mobile",
@@ -19,5 +21,5 @@ export const viewport: Viewport = {
 };
 
 export default function MobileLayout({ children }: { children: React.ReactNode }) {
-  return children;
+  return <MobileInsets>{children}</MobileInsets>;
 }
