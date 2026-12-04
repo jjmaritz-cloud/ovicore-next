@@ -1,11 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   Bird,
   Bell,
+  Building2,
+  RefreshCw,
+  Info,
   ChevronDown,
   ClipboardCheck,
   Syringe,
@@ -181,7 +184,7 @@ const modules: ModuleCard[] = [
     description:
       "Connect supply, capacity, placements and demand in one integrated planning view.",
     tags: ["Supply vs demand", "Risk weeks", "Capacity"],
-    href: "/planning?company_id=2",
+    href: "/planning",
     status: "Paid add-on",
     statusClass: "home-status-foundation",
     icon: Network,
@@ -323,10 +326,17 @@ const filters: FilterKey[] = ["All", "Frequently Used", ...groupOrder];
 function ModuleCardView({
   module,
   compact = false,
+  companyId,
+  requireCompany = false,
 }: {
   module: ModuleCard;
   compact?: boolean;
+  companyId: number | null;
+  requireCompany?: boolean;
 }) {
+  const companyScoped = module.href !== "/admin" && module.href !== "/tour";
+  const blocked = companyScoped && requireCompany && !companyId;
+  const href = module.href && companyScoped && companyId ? `${module.href}${module.href.includes("?") ? "&" : "?"}company_id=${companyId}` : module.href;
   const Icon = module.icon;
   const isGuidedTour = module.name === "Guided Tour";
   const isBiosecurity = module.name === "Biosecurity & People Tracker";
@@ -385,17 +395,17 @@ function ModuleCardView({
           {isAiIntelligence ? "Launch Intelligence" : isGuidedTour
             ? "Take the tour"
             : module.href
-              ? "Open module"
+              ? blocked ? "Select company first" : "Open module"
               : "Module not enabled"}
         </span>
         <span className="home-module-arrow">
-          {module.href ? "→" : "•"}
+          {module.href && !blocked ? "→" : "•"}
         </span>
       </div>
     </>
   );
 
-  if (!module.href) {
+  if (!href || blocked) {
     return (
       <article
         className={`home-module-card home-module-card-disabled${
@@ -413,7 +423,7 @@ function ModuleCardView({
       className={`home-module-card${
         compact ? " home-module-card-compact" : ""
       }${isGuidedTour ? " home-module-card-tour" : ""}${isBiosecurity ? " home-module-card-biosecurity" : ""}${isPaperCapture ? " home-module-card-paper-capture" : ""}${isAiIntelligence ? " home-module-card-ai" : ""}`}
-      href={module.href}
+      href={href}
     >
       {content}
     </Link>
@@ -489,6 +499,7 @@ export default function HomePage() {
   const [openActivity, setOpenActivity] = useState<string | null>(null);
   const [companies,setCompanies] = useState<LiveCompany[]>([]);
   const [companyId,setCompanyId] = useState<number|null>(null);
+  const currentCompanyRef=useRef<number|null>(null);
   const [live,setLive] = useState<LiveResponse|null>(null);
   const [error,setError] = useState("");
   const [refresh,setRefresh] = useState(0);
@@ -509,7 +520,10 @@ export default function HomePage() {
       const active=rows.filter(c=>c.active);setCompanies(active);
       const requested=Number(new URLSearchParams(window.location.search).get("company_id"));
       const preferred=Number(window.localStorage.getItem("ovicore_selected_company_id"));
-      setCompanyId(active.find(c=>c.id===requested)?.id ?? active.find(c=>c.id===preferred)?.id ?? (active.length===1 ? active[0].id : null));
+      const resolved=active.find(c=>c.id===requested)?.id ?? active.find(c=>c.id===preferred)?.id ?? (active.length===1 ? active[0].id : null);
+      rememberCompany(resolved);
+      currentCompanyRef.current=resolved;
+      setCompanyId(resolved);
     }).catch(e=>{if(!controller.signal.aborted)setError(e.message);}).finally(()=>{if(!controller.signal.aborted)setLoading(false);});
     return ()=>controller.abort();
   },[]);
@@ -520,16 +534,33 @@ export default function HomePage() {
     async function load(){
       if(pending || controller.signal.aborted)return;
       pending=true;
-      try {const result=await liveRequest<LiveResponse>(`/api/bmp/action-centre?company_id=${companyId}`,"POST",undefined,controller.signal);if(!controller.signal.aborted){setLive(result);setError("");}}
-      catch(e){if(!controller.signal.aborted){setLive(null);setSelected(null);setError(e instanceof Error?e.message:"Could not load activities");}}
-      finally{pending=false;if(!controller.signal.aborted)setLoading(false);}
+      try {const result=await liveRequest<LiveResponse>(`/api/bmp/action-centre?company_id=${companyId}`,"POST",undefined,controller.signal);if(!controller.signal.aborted && currentCompanyRef.current===companyId){setLive(result);setError("");}}
+      catch(e){if(!controller.signal.aborted && currentCompanyRef.current===companyId){setLive(null);setSelected(null);setError(e instanceof Error?e.message:"Could not load activities");}}
+      finally{pending=false;if(!controller.signal.aborted && currentCompanyRef.current===companyId)setLoading(false);}
     }
     setLoading(true);void load();
     const interval=window.setInterval(()=>{if(document.visibilityState==="visible")void load();},60000);
     const focus=()=>void load();window.addEventListener("focus",focus);
     return ()=>{controller.abort();window.clearInterval(interval);window.removeEventListener("focus",focus);};
   },[companyId,refresh]);
-  function changeCompany(id:number|null){setLive(null);setError("");setSignError("");setSuccess("");setSelected(null);setCompanyId(id);setLoading(!!id);setNotificationFilter("all");setOpenActivity(null);if(id)window.localStorage.setItem("ovicore_selected_company_id",String(id));}
+  function rememberCompany(id:number|null){
+    const storage=window.localStorage;
+    if(storage.getItem("ovicore_selected_company_id") !== (id ? String(id) : null)){
+      for(const key of ["ovicore_selected_farm_id","ovicore_selected_shed_id","ovicore_selected_flock_id","ovicore_mobile_selected_plan_id"]) storage.removeItem(key);
+    }
+    if(id) storage.setItem("ovicore_selected_company_id",String(id));
+    else storage.removeItem("ovicore_selected_company_id");
+    const url=new URL(window.location.href);
+    if(url.searchParams.has("company_id")){
+      if(id) url.searchParams.set("company_id",String(id)); else url.searchParams.delete("company_id");
+      window.history.replaceState(window.history.state,"",url.toString());
+    }
+  }
+  function changeCompany(id:number|null){
+    if(saving || (id!==null && !companies.some(c=>c.id===id)))return;
+    currentCompanyRef.current=id;
+    setLive(null);setError("");setSignError("");setSuccess("");setSelected(null);setActual("");setComments("");setConfirmed(false);setExtensionMode(false);setCompanyId(id);setLoading(!!id);setNotificationFilter("all");setOpenActivity(null);rememberCompany(id);
+  }
   const notifications=[...(live?.items ?? [])].sort((a,b)=>Number(!!b.escalation_due)-Number(!!a.escalation_due)||Number(b.display_status==="overdue")-Number(a.display_status==="overdue")||Number(b.display_status==="due")-Number(a.display_status==="due")||Number(b.reminder_status!==undefined&&b.reminder_status!=="none")-Number(a.reminder_status!==undefined&&a.reminder_status!=="none")||a.due_date.localeCompare(b.due_date));
   const counts={escalation:notifications.filter(x=>x.escalation_due).length,overdue:notifications.filter(x=>x.display_status==="overdue").length,today:notifications.filter(x=>x.display_status==="due").length,upcoming:notifications.filter(x=>x.display_status==="upcoming").length,signoff:notifications.filter(x=>x.display_status!=="upcoming").length};
   const banner = notificationBannerStatus(live, error);
@@ -599,6 +630,12 @@ export default function HomePage() {
           </div>
 
           <div className="home-header-actions">
+          {companies.length>1 ? <label className="home-header-company">
+            <Building2 size={17} aria-hidden="true" />
+            <select aria-label="Working company" title={companies.find(c=>c.id===companyId)?.company_name??"Select company"} value={companyId??""} disabled={saving} onChange={e=>changeCompany(e.target.value?Number(e.target.value):null)}>
+              <option value="">Select company</option>{companies.map(c=><option key={c.id} value={c.id}>{c.company_name}</option>)}
+            </select>
+          </label> : companies.length===1 ? <span className="home-header-company-name" title={companies[0].company_name}><Building2 size={17} aria-hidden="true"/><span>{companies[0].company_name}</span></span> : null}
           <label className="home-module-search">
             <Search size={18} aria-hidden="true" />
             <input
@@ -674,17 +711,6 @@ export default function HomePage() {
           >
             <div className="home-notification-expander-inner">
               <div className="home-notification-frame">
-                <header className="home-notification-frame-header">
-                  <div className="home-notification-frame-heading">
-                    <span className="home-notification-frame-icon"><Bell size={23} aria-hidden="true" /></span>
-                    <div>
-                      <h2>Notifications &amp; Action Centre</h2>
-                      <p>Live scheduled activities for your authorised farms.</p>
-                    </div>
-                  </div>
-                  <span className="home-notification-frame-caption">Commercial Layers & Rearing</span>
-                </header>
-                <div className="home-live-toolbar" style={companies.length > 1 ? undefined : { justifyContent: "flex-end" }}>{companies.length > 1 && <label>Working company <select value={companyId??""} disabled={saving} onChange={e=>changeCompany(e.target.value?Number(e.target.value):null)}><option value="">Select company</option>{companies.map(c=><option key={c.id} value={c.id}>{c.company_name}</option>)}</select></label>}<button type="button" disabled={!companyId||saving} onClick={()=>setRefresh(v=>v+1)}>Refresh activities</button></div>
                 {error && <p className="home-live-error" role="alert">{error}</p>}
                 {success && <p className="home-live-success" role="status">{success}</p>}
                 {live?.issues.map((issue,i)=><p className="home-live-error" key={i}>{issue.flock_code}: {issue.message}</p>)}
@@ -709,7 +735,8 @@ export default function HomePage() {
                     {([ {key:"all",label:"All"}, {key:"overdue",label:"Overdue"}, {key:"today",label:"Due / in progress"}, {key:"upcoming",label:"Upcoming"}, {key:"escalation",label:"Escalation due"} ] as const).map(({key,label})=>(
                       <button type="button" key={key} className={`home-compact-filter home-compact-${key}`} aria-pressed={notificationFilter===key} onClick={()=>{setNotificationFilter(key);setOpenActivity(null);}}>{label} <strong>{live?(key==="all"?notifications.length:counts[key]):"—"}</strong></button>
                     ))}
-                    <details className="home-compact-help"><summary>Info</summary><p>Due within 7 days includes activities in progress and upcoming activities starting within the next seven days. Sign-offs are a subset of due and overdue tasks, not additional notifications. Counts may overlap. Activities refresh while this page is open. Escalation due means the configured threshold has been reached; recipient routing and external delivery are not enabled.</p></details>
+                    <button className="home-compact-refresh" type="button" aria-label="Refresh activities" title="Refresh activities" disabled={!companyId||saving||loading} onClick={()=>setRefresh(v=>v+1)}><RefreshCw size={15} aria-hidden="true"/></button>
+                    <details className="home-compact-help"><summary aria-label="Notification information" title="Notification information"><Info size={15} aria-hidden="true"/></summary><p>Due within 7 days includes activities in progress and upcoming activities starting within the next seven days. Sign-offs are a subset of due and overdue tasks, not additional notifications. Counts may overlap. Activities refresh while this page is open. Escalation due means the configured threshold has been reached; recipient routing and external delivery are not enabled.</p></details>
                   </div>
                   {!live && !error && <p className="home-notification-disclaimer">{loading ? "Loading authorised activities…" : "Select a company to view its activities."}</p>}
                   {live && !matching.length && <p className="home-live-success">No activities in this view.</p>}
@@ -752,6 +779,8 @@ export default function HomePage() {
                 <ModuleCardView
                   key={module.name}
                   module={module}
+                  companyId={companyId}
+                  requireCompany={companies.length>1}
                 />
               ))}
             </div>
@@ -791,6 +820,8 @@ export default function HomePage() {
                   <ModuleCardView
                     key={module.name}
                     module={module}
+                  companyId={companyId}
+                  requireCompany={companies.length>1}
                   />
                 ))}
               </div>
@@ -1273,17 +1304,32 @@ export default function HomePage() {
             inset 0 0 0 1px rgba(255, 255, 255, 0.9) !important;
         }
       
-        .home-notification-frame {padding:12px 16px;}
+        .home-notification-frame {padding:6px 12px;}
         .home-notification-frame-header {margin-bottom:4px;}
         .home-notification-frame-icon {width:32px;height:32px;}
         .home-notification-frame-heading h2 {font-size:17px;}
         .home-live-toolbar {padding:4px 0 8px;}
-        .home-compact-filters {display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 8px;}
+        .home-compact-filters {display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 5px;}
         .home-compact-filter {border:1px solid #ccdcd6;background:white;color:#174a3d;border-radius:7px;padding:6px 10px;font-size:12px;font-weight:700;cursor:pointer;}
         .home-compact-filter strong {margin-left:5px;}
         .home-compact-filter[aria-pressed=true] {background:#07543f;color:white;border-color:#07543f;}
         .home-compact-overdue:not([aria-pressed=true]),.home-compact-escalation:not([aria-pressed=true]) {color:#ad1520;}
-        .home-compact-help {margin-left:auto;font-size:11px;color:#49635a;max-width:100%;}
+        .home-compact-refresh {margin-left:auto;display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border:1px solid #ccdcd6;border-radius:7px;background:white;color:#07543f;cursor:pointer;}
+        .home-compact-refresh:disabled {opacity:.45;cursor:not-allowed;}
+        .home-compact-help {font-size:11px;color:#49635a;max-width:100%;}
+        .home-compact-help summary {list-style:none;display:flex;align-items:center;justify-content:center;width:30px;height:30px;border:1px solid #ccdcd6;border-radius:7px;background:white;color:#07543f;}
+        .home-compact-help summary::-webkit-details-marker {display:none;}
+        .home-compact-help[open] {flex-basis:100%;}
+        .home-compact-help[open] summary {margin-left:auto;}
+        .home-compact-help[open] p {margin-left:auto;}
+        .home-header-company,.home-header-company-name {display:inline-flex;align-items:center;gap:7px;min-width:0;max-width:250px;height:46px;box-sizing:border-box;white-space:nowrap;font-size:13px;font-weight:700;}
+        .home-header-company {padding:0 10px;background:#fff;color:#075b49;border:1px solid rgba(255,255,255,.55);border-radius:13px;}
+        .home-header-company svg,.home-header-company-name svg {flex-shrink:0;}
+        .home-header-company select {min-width:0;max-width:200px;appearance:auto;border:0;background:transparent;color:inherit;font:inherit;cursor:pointer;text-overflow:ellipsis;}
+        .home-header-company-name {color:#fff;}
+        .home-header-company-name span {overflow:hidden;text-overflow:ellipsis;}
+        .home-header-company:focus-within {outline:2px solid #f8ce78;outline-offset:2px;}
+        @media(max-width:480px){.home-header-company,.home-header-company-name{max-width:100%;}.home-header-company select{max-width:calc(100vw - 100px);}}
         .home-compact-help summary,.home-compact-history summary {cursor:pointer;text-decoration:underline;}
         .home-compact-help p {max-width:540px;margin:5px 0;line-height:1.4;}
         .home-compact-scroll {max-height:320px;overflow:auto;border:1px solid #dae6e1;border-radius:8px;}
@@ -1309,7 +1355,7 @@ export default function HomePage() {
         .home-compact-actions a {color:#07543f;text-decoration:underline;font-weight:700;}
         .home-compact-meta,.home-compact-history {font-size:11px;color:#49635a;overflow-wrap:anywhere;}
         .home-compact-history p {margin:4px 0;}
-        @media(max-width:600px){.home-notification-frame{padding:10px;}.home-compact-help{margin-left:0;}.home-compact-scroll{max-height:300px;}}
+        @media(max-width:600px){.home-notification-frame{padding:6px;}.home-compact-help{margin-left:0;}.home-compact-scroll{max-height:300px;}}
 `}</style>
     </main>
   );
