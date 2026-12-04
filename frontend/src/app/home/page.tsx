@@ -684,7 +684,7 @@ export default function HomePage() {
                   </div>
                   <span className="home-notification-frame-caption">Commercial Layers & Rearing</span>
                 </header>
-                <div className="home-live-toolbar"><label>Working company <select value={companyId??""} disabled={saving} onChange={e=>changeCompany(e.target.value?Number(e.target.value):null)}><option value="">Select company</option>{companies.map(c=><option key={c.id} value={c.id}>{c.company_name}</option>)}</select></label><button type="button" disabled={!companyId||saving} onClick={()=>setRefresh(v=>v+1)}>Refresh activities</button></div>
+                <div className="home-live-toolbar" style={companies.length > 1 ? undefined : { justifyContent: "flex-end" }}>{companies.length > 1 && <label>Working company <select value={companyId??""} disabled={saving} onChange={e=>changeCompany(e.target.value?Number(e.target.value):null)}><option value="">Select company</option>{companies.map(c=><option key={c.id} value={c.id}>{c.company_name}</option>)}</select></label>}<button type="button" disabled={!companyId||saving} onClick={()=>setRefresh(v=>v+1)}>Refresh activities</button></div>
                 {error && <p className="home-live-error" role="alert">{error}</p>}
                 {success && <p className="home-live-success" role="status">{success}</p>}
                 {live?.issues.map((issue,i)=><p className="home-live-error" key={i}>{issue.flock_code}: {issue.message}</p>)}
