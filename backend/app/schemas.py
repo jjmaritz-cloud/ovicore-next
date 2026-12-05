@@ -1,6 +1,6 @@
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import Optional
+from typing import Optional, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -1796,6 +1796,8 @@ class BMPActivityCompletionIn(BaseModel):
     actual_date: date
     confirmed: bool
     comments: str = Field(default="", max_length=4000)
+    expected_status: Optional[Literal["pending", "historical_unverified"]] = None
+    expected_due_date: Optional[date] = None
 
 
 class BMPDeadlineExtensionIn(BaseModel):
@@ -1803,5 +1805,15 @@ class BMPDeadlineExtensionIn(BaseModel):
     activity_id: str = Field(min_length=36, max_length=36)
     expected_due_date: date
     revised_due_date: date
+    reason: str = Field(min_length=1, max_length=1000)
+    confirmed: bool
+
+
+class BMPActivityResolutionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    activity_id: str = Field(min_length=36, max_length=36)
+    expected_status: Literal["pending", "historical_unverified"]
+    expected_due_date: date
+    action: Literal["exempt", "reopen"]
     reason: str = Field(min_length=1, max_length=1000)
     confirmed: bool

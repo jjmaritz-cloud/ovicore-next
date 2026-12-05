@@ -287,12 +287,16 @@ const modules: ModuleCard[] = [
   },
 ];
 
-type NotificationKind = "overdue" | "today" | "upcoming" | "signoff" | "escalation";
-type LiveActivity = { id: string; title: string; category: string; instructions: string; responsible: string; version: number; start_date: string; due_date: string; display_status: "overdue" | "due" | "upcoming"; company_id: number; flock_id: number; flock_code: string; kind: "rearing" | "commercial"; production_type: string; farm_name: string; shed_name: string; reminder_status?: "none" | "advance" | "due" | "overdue"; escalation_due?: boolean; escalation_role?: string | null; escalation_due_date?: string | null; policy_resolved?: boolean; days_overdue?: number; can_extend_deadline?: boolean; original_due_date?: string; deadline_extensions?: {previous_due_date:string; revised_due_date:string; reason:string; approved_by:{account_name?:string}; approved_at:string}[] };
-type LiveResponse = { today: string; items: LiveActivity[]; issues: {flock_code: string; message: string}[] };
+type NotificationKind = "overdue" | "today" | "upcoming" | "signoff" | "escalation" | "history";
+type ReviewMode = "complete" | "extend" | "exempt" | "reopen";
+type AuditActor = {account_name?: string; user_id?: number};
+type LiveActivity = { id: string; title: string; category: string; instructions: string; responsible: string; version: number; start_date: string; due_date: string; display_status: "overdue" | "due" | "upcoming" | "historical_unverified" | "completed" | "exempted" | "superseded"; company_id: number; flock_id: number; flock_code: string; kind: "rearing" | "commercial"; production_type: string; farm_name: string; shed_name: string; reminder_status?: "none" | "advance" | "due" | "overdue"; escalation_due?: boolean; escalation_role?: string | null; escalation_due_date?: string | null; policy_resolved?: boolean; days_overdue?: number; can_extend_deadline?: boolean; can_exempt?: boolean; can_reconcile?: boolean; can_complete_activity?: boolean; status?: string; original_due_date?: string; historical_origin?: boolean; historical_cutoff?: string; actual_date?: string; signed_by?: AuditActor; signed_at?: string; comments?: string; generated_at?: string; generated_by?: AuditActor; superseded_at?: string; superseded_by?: AuditActor; historical_resolution?: {action:string;reason:string;resolved_by:AuditActor;resolved_at:string}; resolution_history?: {action:string;previous_status:string;new_status:string;due_date:string;reason:string;approved_by:AuditActor;approved_at:string}[]; deadline_extensions?: {previous_due_date:string; revised_due_date:string; reason:string; approved_by:{account_name?:string}; approved_at:string}[] };
+type LiveResponse = { today: string; items: LiveActivity[]; issues: {flock_code: string; message: string}[]; history?: LiveActivity[]; history_total?: number; historical_pending?: number; historical_issues?: {flock_code:string;message:string}[]; history_page?:number; history_page_size?:number };
 type LiveCompany = { id: number; company_name: string; active: boolean };
-const statusLabels: Record<NotificationKind, string> = {overdue: "Overdue", today: "Due / in progress", upcoming: "Upcoming", signoff: "Awaiting sign-off", escalation: "Escalation due"};
-const notificationKind = (item: LiveActivity): Exclude<NotificationKind,"signoff" | "escalation"> => item.display_status === "due" ? "today" : item.display_status;
+const statusLabels: Record<NotificationKind, string> = {overdue: "Overdue", today: "Due / in progress", upcoming: "Upcoming", signoff: "Awaiting sign-off", escalation: "Escalation due", history: "History / review"};
+const notificationKind = (item: LiveActivity): Exclude<NotificationKind,"signoff" | "escalation"> => item.display_status === "due" ? "today" : item.display_status === "overdue" || item.display_status === "upcoming" ? item.display_status : "history";
+const historicalLabels: Record<string,string> = {historical_unverified:"Historical — unverified", completed:"Completed", exempted:"Exempted", superseded:"Superseded"};
+const canSignOff = (item:LiveActivity) => item.can_complete_activity ?? (item.display_status==="due" || item.display_status==="overdue");
 // Use the API's operational date, not the browser's local timezone.
 function notificationBannerStatus(live: LiveResponse | null, error: string) {
   if (!live || error) return { tone: "neutral", dueSoon: 0 };
@@ -430,10 +434,12 @@ function ModuleCardView({
   );
 }
 
-function CompactActivityRows({item,kind,Icon,open,today,saving,onToggle,onReview}:{item:LiveActivity;kind:ReturnType<typeof notificationKind>;Icon:LucideIcon;open:boolean;today?:string;saving:boolean;onToggle:()=>void;onReview:(item:LiveActivity,extend?:boolean)=>void}) {
+function CompactActivityRows({item,kind,Icon,open,today,saving,onToggle,onReview}:{item:LiveActivity;kind:ReturnType<typeof notificationKind>;Icon:LucideIcon;open:boolean;today?:string;saving:boolean;onToggle:()=>void;onReview:(item:LiveActivity,mode?:ReviewMode)=>void}) {
   function selectAction(value:string) {
-    if(value==="signoff" && item.display_status!=="upcoming" && !saving) onReview(item);
-    else if(value==="extend" && item.can_extend_deadline && !saving) onReview(item,true);
+    if(value==="signoff" && canSignOff(item) && !saving) onReview(item);
+    else if(value==="extend" && item.can_extend_deadline && !saving) onReview(item,"extend");
+    else if(value==="exempt" && item.can_exempt && !saving) onReview(item,"exempt");
+    else if(value==="reopen" && item.can_reconcile && !saving) onReview(item,"reopen");
     else if(value==="details") onToggle();
   }
   return <>
@@ -441,18 +447,26 @@ function CompactActivityRows({item,kind,Icon,open,today,saving,onToggle,onReview
       <td><span className="home-compact-title"><Icon size={16} aria-hidden="true"/><strong>{item.title}</strong></span></td>
       <td>{item.farm_name} / {item.shed_name}</td>
       <td className="home-compact-date">{auDate(item.due_date)}</td>
-      <td><span className={`home-compact-status home-compact-status-${item.escalation_due?"overdue":kind}`}>{item.escalation_due?"Escalation due":kind==="today"&&item.due_date===today?"Due today":statusLabels[kind]}</span></td>
+      <td><span className={`home-compact-status home-compact-status-${item.escalation_due?"overdue":kind}`}>{item.escalation_due?"Escalation due":kind==="today"&&item.due_date===today?"Due today":kind==="history"?historicalLabels[item.display_status]??"History":statusLabels[kind]}</span></td>
       <td><select className="home-compact-action home-compact-selector" aria-label={`Actions for ${item.title}, ${item.shed_name}`} value="" onChange={event=>{const value=event.currentTarget.value; if(value==="flock") { window.location.assign(`/layers/${item.kind}/flocks?company_id=${item.company_id}`); } else { selectAction(value); }}}>
         <option value="" disabled>Actions</option>
-        {item.display_status!=="upcoming"&&<option value="signoff" disabled={saving}>Sign off</option>}
+        {canSignOff(item)&&<option value="signoff" disabled={saving}>{item.display_status==="historical_unverified"?"Confirm historical completion":"Sign off"}</option>}
         {item.can_extend_deadline&&<option value="extend" disabled={saving}>Extend deadline</option>}
+        {item.can_exempt&&<option value="exempt" disabled={saving}>Approve exemption</option>}
+        {item.can_reconcile&&<option value="reopen" disabled={saving}>Return to outstanding</option>}
         <option value="details">{open?"Hide activity details":"View activity details / history"}</option>
         <option value="flock">Open flock register</option>
       </select></td>
     </tr>
     {open && <tr><td colSpan={5} className="home-compact-detail"><div className="home-compact-action-panel">
-      <div className="home-compact-meta">{item.production_type} · BMP v{item.version} · {item.flock_code}{item.original_due_date&&<> · Original deadline: {auDate(item.original_due_date)}</>}{item.escalation_due&&<> · Escalation due: {item.escalation_role??"Role not specified"} (recipient not assigned)</>}{item.reminder_status&&item.reminder_status!=="none"&&<> · {item.reminder_status==="advance"?"Advance reminder":item.reminder_status==="due"?"Due-date reminder":"Overdue reminder"}</>}{item.policy_resolved===false&&<> · Reminder configuration needs review</>}</div>
+      <div className="home-compact-meta">{item.production_type} · BMP v{item.version} · {item.flock_code}{item.escalation_due&&<> · Escalation due: {item.escalation_role??"Role not specified"} (recipient not assigned)</>}{item.reminder_status&&item.reminder_status!=="none"&&<> · {item.reminder_status==="advance"?"Advance reminder":item.reminder_status==="due"?"Due-date reminder":"Overdue reminder"}</>}{item.policy_resolved===false&&<> · Reminder configuration needs review</>}</div>
       {Boolean(item.deadline_extensions?.length)&&<details className="home-compact-history"><summary>Deadline approval history</summary>{item.deadline_extensions?.map((entry,i)=><p key={i}>{auDate(entry.previous_due_date)} → {auDate(entry.revised_due_date)} · {entry.approved_by.account_name??"Administrator"} · {entry.approved_at} · {entry.reason}</p>)}</details>}
+      <div className="home-compact-meta">Original deadline: {auDate(item.original_due_date??item.due_date)} · Current deadline: {auDate(item.due_date)}{item.generated_at&&<> · Recorded: {item.generated_at} · {item.generated_by?.account_name??"OviCore"}</>}</div>
+      {item.historical_origin&&<p>Pre-activation schedule candidate{item.historical_cutoff?` (activation ${auDate(item.historical_cutoff)})`:""}. The programme was not necessarily in force at the original date.</p>}
+      {item.actual_date&&<p>Actual completion: {auDate(item.actual_date)} · {item.signed_by?.account_name??"Account unavailable"} · {item.signed_at} · {item.comments}</p>}
+      {item.historical_resolution&&<p>Historical completion approved by {item.historical_resolution.resolved_by.account_name??"Administrator"} · {item.historical_resolution.resolved_at} · {item.historical_resolution.reason}</p>}
+      {item.resolution_history?.map((event,i)=><p key={`resolution-${i}`}>{event.action==="exempt"?"Approved exemption":"Returned to outstanding"} · {event.approved_by.account_name??"Administrator"} · {event.approved_at} · {event.reason}</p>)}
+      {item.superseded_at&&<p>Superseded: {item.superseded_at} · {item.superseded_by?.account_name??"OviCore"}</p>}
     </div></td></tr>}
   </>;
 }
@@ -506,7 +520,9 @@ export default function HomePage() {
   const [loading,setLoading] = useState(true);
   const [selected,setSelected] = useState<LiveActivity|null>(null);
   const [actual,setActual] = useState("");
-  const [extensionMode,setExtensionMode] = useState(false);
+  const [reviewMode,setReviewMode] = useState<ReviewMode>("complete");
+  const [historyPage,setHistoryPage] = useState(1);
+  const viewingHistory=notificationFilter==="history";
   const [comments,setComments] = useState("");
   const [confirmed,setConfirmed] = useState(false);
   const [saving,setSaving] = useState(false);
@@ -534,7 +550,7 @@ export default function HomePage() {
     async function load(){
       if(pending || controller.signal.aborted)return;
       pending=true;
-      try {const result=await liveRequest<LiveResponse>(`/api/bmp/action-centre?company_id=${companyId}`,"POST",undefined,controller.signal);if(!controller.signal.aborted && currentCompanyRef.current===companyId){setLive(result);setError("");}}
+      try {const result=await liveRequest<LiveResponse>(`/api/bmp/action-centre?company_id=${companyId}${viewingHistory?`&history_page=${historyPage}`:""}`,"POST",undefined,controller.signal);if(!controller.signal.aborted && currentCompanyRef.current===companyId){setLive(result);setError("");}}
       catch(e){if(!controller.signal.aborted && currentCompanyRef.current===companyId){setLive(null);setSelected(null);setError(e instanceof Error?e.message:"Could not load activities");}}
       finally{pending=false;if(!controller.signal.aborted && currentCompanyRef.current===companyId)setLoading(false);}
     }
@@ -542,7 +558,7 @@ export default function HomePage() {
     const interval=window.setInterval(()=>{if(document.visibilityState==="visible")void load();},60000);
     const focus=()=>void load();window.addEventListener("focus",focus);
     return ()=>{controller.abort();window.clearInterval(interval);window.removeEventListener("focus",focus);};
-  },[companyId,refresh]);
+  },[companyId,refresh,viewingHistory,historyPage]);
   function rememberCompany(id:number|null){
     const storage=window.localStorage;
     if(storage.getItem("ovicore_selected_company_id") !== (id ? String(id) : null)){
@@ -559,24 +575,31 @@ export default function HomePage() {
   function changeCompany(id:number|null){
     if(saving || (id!==null && !companies.some(c=>c.id===id)))return;
     currentCompanyRef.current=id;
-    setLive(null);setError("");setSignError("");setSuccess("");setSelected(null);setActual("");setComments("");setConfirmed(false);setExtensionMode(false);setCompanyId(id);setLoading(!!id);setNotificationFilter("all");setOpenActivity(null);rememberCompany(id);
+    setLive(null);setError("");setSignError("");setSuccess("");setSelected(null);setActual("");setComments("");setConfirmed(false);setReviewMode("complete");setHistoryPage(1);setCompanyId(id);setLoading(!!id);setNotificationFilter("all");setOpenActivity(null);rememberCompany(id);
   }
   const notifications=[...(live?.items ?? [])].sort((a,b)=>Number(!!b.escalation_due)-Number(!!a.escalation_due)||Number(b.display_status==="overdue")-Number(a.display_status==="overdue")||Number(b.display_status==="due")-Number(a.display_status==="due")||Number(b.reminder_status!==undefined&&b.reminder_status!=="none")-Number(a.reminder_status!==undefined&&a.reminder_status!=="none")||a.due_date.localeCompare(b.due_date));
   const counts={escalation:notifications.filter(x=>x.escalation_due).length,overdue:notifications.filter(x=>x.display_status==="overdue").length,today:notifications.filter(x=>x.display_status==="due").length,upcoming:notifications.filter(x=>x.display_status==="upcoming").length,signoff:notifications.filter(x=>x.display_status!=="upcoming").length};
   const banner = notificationBannerStatus(live, error);
-  const matching=notifications.filter(x=>notificationFilter==="all" || (notificationFilter==="signoff" ? x.display_status!=="upcoming" : notificationFilter==="escalation" ? !!x.escalation_due : notificationKind(x)===notificationFilter));
+  const matching=viewingHistory?(live?.history_page===historyPage?live.history??[]:[]):notifications.filter(x=>notificationFilter==="all" || (notificationFilter==="signoff" ? x.display_status!=="upcoming" : notificationFilter==="escalation" ? !!x.escalation_due : notificationKind(x)===notificationFilter));
 
-  function review(item:LiveActivity, extend=false){setOpenActivity(null);setExtensionMode(extend);setSelected(item);setActual(live?.today??"");setComments("");setConfirmed(false);setSignError("");setSuccess("");}
+  function review(item:LiveActivity, mode:ReviewMode="complete"){setOpenActivity(null);setReviewMode(mode);setSelected(item);setActual(item.display_status==="historical_unverified"?"":live?.today??"");setComments("");setConfirmed(false);setSignError("");setSuccess("");}
   async function approveExtension(){
     if(!selected||!live||saving||!confirmed||!selected.can_extend_deadline||!actual||actual<=selected.due_date||actual<live.today||!comments.trim()||selected.company_id!==companyId)return;
     setSaving(true);setSignError("");
     try{await liveRequest(`/api/bmp/layer-activities/${selected.kind}/${selected.flock_id}/extend-deadline?company_id=${selected.company_id}`,"POST",{activity_id:selected.id,expected_due_date:selected.due_date,revised_due_date:actual,reason:comments.trim(),confirmed:true});setSuccess(`${selected.title}: deadline extension approved.`);setSelected(null);setRefresh(v=>v+1);}
     catch(e){setSignError(e instanceof Error?e.message:"Approval failed");}finally{setSaving(false);}
   }
-  async function signOff(){
-    if(!selected||!live||saving||!confirmed||actual<selected.start_date||actual>live.today||selected.company_id!==companyId)return;
+  async function approveResolution(){
+    if(!selected||!live||saving||!confirmed||!comments.trim()||selected.company_id!==companyId)return;
+    if((reviewMode!=="exempt"&&reviewMode!=="reopen")||(reviewMode==="exempt"&&!selected.can_exempt)||(reviewMode==="reopen"&&!selected.can_reconcile))return;
     setSaving(true);setSignError("");
-    try{await liveRequest(`/api/bmp/layer-activities/${selected.kind}/${selected.flock_id}/complete?company_id=${selected.company_id}`,"POST",{activity_id:selected.id,actual_date:actual,comments,confirmed:true});setLive(old=>old?{...old,items:old.items.filter(x=>x.id!==selected.id)}:old);setSuccess(`${selected.title} signed off.`);setSelected(null);setRefresh(v=>v+1);}
+    try{await liveRequest(`/api/bmp/layer-activities/${selected.kind}/${selected.flock_id}/resolve?company_id=${selected.company_id}`,"POST",{activity_id:selected.id,expected_status:selected.status??(selected.display_status==="historical_unverified"?"historical_unverified":"pending"),expected_due_date:selected.due_date,action:reviewMode,reason:comments.trim(),confirmed:true});setSuccess(`${selected.title}: ${reviewMode==="exempt"?"exemption approved":"returned to outstanding"}.`);setSelected(null);setHistoryPage(1);setRefresh(v=>v+1);}
+    catch(e){setSignError(e instanceof Error?e.message:"Approval failed");}finally{setSaving(false);}
+  }
+  async function signOff(){
+    if(!selected||!live||saving||!confirmed||!canSignOff(selected)||!actual||actual<selected.start_date||actual>live.today||selected.company_id!==companyId||(selected.display_status==="historical_unverified"&&!comments.trim()))return;
+    setSaving(true);setSignError("");
+    try{await liveRequest(`/api/bmp/layer-activities/${selected.kind}/${selected.flock_id}/complete?company_id=${selected.company_id}`,"POST",{activity_id:selected.id,actual_date:actual,comments,confirmed:true,...(selected.display_status==="historical_unverified"?{expected_status:"historical_unverified",expected_due_date:selected.due_date}:{})});setLive(old=>old?{...old,items:old.items.filter(x=>x.id!==selected.id)}:old);setSuccess(`${selected.title} signed off.`);setSelected(null);setHistoryPage(1);setRefresh(v=>v+1);}
     catch(e){setSignError(e instanceof Error?e.message:"Sign-off failed");}finally{setSaving(false);}
   }
   const [query, setQuery] = useState("");
@@ -714,32 +737,41 @@ export default function HomePage() {
                 {error && <p className="home-live-error" role="alert">{error}</p>}
                 {success && <p className="home-live-success" role="status">{success}</p>}
                 {live?.issues.map((issue,i)=><p className="home-live-error" key={i}>{issue.flock_code}: {issue.message}</p>)}
-                {selected && <section id="home-live-signoff" className="home-live-signoff" aria-label={extensionMode?"Approve deadline extension":"Activity sign-off"}>
+                {selected && <section id="home-live-signoff" className="home-live-signoff" aria-label={reviewMode==="extend"?"Approve deadline extension":reviewMode==="exempt"?"Approve exemption":reviewMode==="reopen"?"Return to outstanding":"Activity sign-off"}>
                   <h3>{selected.title}</h3><p>{selected.farm_name} / {selected.shed_name} · {selected.flock_code} · BMP v{selected.version}</p><p>{selected.instructions}</p><p>Scheduled: {auDate(selected.start_date)}{selected.start_date!==selected.due_date?` – ${auDate(selected.due_date)}`:""}</p>
                   {signError && <p className="home-live-error" role="alert">{signError}</p>}
-                  {extensionMode ? <>
+                  {reviewMode==="extend" ? <>
                     <p>Approve a revised deadline for this flock only. Original BMP and completion history remain unchanged.</p>
                     <label>Revised deadline<input type="date" value={actual} min={live?.today} disabled={saving} onChange={e=>setActual(e.target.value)}/></label>
                     <label>Approval reason<textarea value={comments} maxLength={1000} rows={3} disabled={saving} onChange={e=>setComments(e.target.value)}/></label>
                     <label className="home-live-confirm"><input type="checkbox" checked={confirmed} disabled={saving} onChange={e=>setConfirmed(e.target.checked)}/> I approve this deadline extension.</label>
                     <div className="home-live-row-actions"><button type="button" disabled={saving||!live||!confirmed||!actual||actual<=selected.due_date||actual<live.today||!comments.trim()} onClick={()=>void approveExtension()}>{saving?"Saving…":"Approve extension"}</button><button type="button" disabled={saving} onClick={()=>setSelected(null)}>Cancel</button></div>
+                  </> : reviewMode==="exempt" || reviewMode==="reopen" ? <>
+                    <p>{reviewMode==="exempt"?"Approve a flock-specific exemption. This is not completion and the original activity remains in history.":"Confirm this historical activity remains applicable and outstanding. The original deadline will be retained and overdue/escalation rules will apply."}</p>
+                    <label>Approval reason<textarea value={comments} maxLength={1000} rows={3} disabled={saving} onChange={e=>setComments(e.target.value)}/></label>
+                    <label className="home-live-confirm"><input type="checkbox" checked={confirmed} disabled={saving} onChange={e=>setConfirmed(e.target.checked)}/> I approve this resolution.</label>
+                    <div className="home-live-row-actions"><button type="button" disabled={saving||!confirmed||!comments.trim()} onClick={()=>void approveResolution()}>{saving?"Saving…":reviewMode==="exempt"?"Approve exemption":"Return to outstanding"}</button><button type="button" disabled={saving} onClick={()=>setSelected(null)}>Cancel</button></div>
                   </> : <>
+                  {selected.display_status==="historical_unverified"&&<p>Historical activity: enter the actual completion date and supporting comments or evidence reference. Do not confirm unless completion can be verified.</p>}
                   <label>Actual completion date<input type="date" value={actual} min={selected.start_date} max={live?.today} disabled={saving} onChange={e=>setActual(e.target.value)}/></label>
-                  <label>Comments / actual results<textarea value={comments} maxLength={4000} rows={3} disabled={saving} onChange={e=>setComments(e.target.value)}/></label>
+                  <label>{selected.display_status==="historical_unverified"?"Supporting comments / evidence reference (required)":"Comments / actual results"}<textarea value={comments} maxLength={4000} rows={3} disabled={saving} onChange={e=>setComments(e.target.value)}/></label>
                   <label className="home-live-confirm"><input type="checkbox" checked={confirmed} disabled={saving} onChange={e=>setConfirmed(e.target.checked)}/> I confirm this activity has been completed.</label>
-                  <div className="home-live-row-actions"><button type="button" disabled={saving||!live||!confirmed||!actual||actual<selected.start_date||actual>live.today} onClick={()=>void signOff()}>{saving?"Saving…":"Complete and sign off"}</button><button type="button" disabled={saving} onClick={()=>setSelected(null)}>Cancel</button></div>
+                  <div className="home-live-row-actions"><button type="button" disabled={saving||!live||!confirmed||!actual||actual<selected.start_date||actual>live.today||(selected.display_status==="historical_unverified"&&!comments.trim())} onClick={()=>void signOff()}>{saving?"Saving…":"Complete and sign off"}</button><button type="button" disabled={saving} onClick={()=>setSelected(null)}>Cancel</button></div>
                   </>}
                 </section>}
                 <div className="home-compact-register">
                   <div className="home-compact-filters" aria-label="Filter live notifications">
-                    {([ {key:"all",label:"All"}, {key:"overdue",label:"Overdue"}, {key:"today",label:"Due / in progress"}, {key:"upcoming",label:"Upcoming"}, {key:"escalation",label:"Escalation due"} ] as const).map(({key,label})=>(
-                      <button type="button" key={key} className={`home-compact-filter home-compact-${key}`} aria-pressed={notificationFilter===key} onClick={()=>{setNotificationFilter(key);setOpenActivity(null);}}>{label} <strong>{live?(key==="all"?notifications.length:counts[key]):"—"}</strong></button>
+                    {([ {key:"all",label:"All"}, {key:"overdue",label:"Overdue"}, {key:"today",label:"Due / in progress"}, {key:"upcoming",label:"Upcoming"}, {key:"escalation",label:"Escalation due"}, {key:"history",label:"History / review"} ] as const).map(({key,label})=>(
+                      <button type="button" key={key} className={`home-compact-filter home-compact-${key}`} aria-pressed={notificationFilter===key} disabled={saving} onClick={()=>{setNotificationFilter(key);setOpenActivity(null);setHistoryPage(1);}}>{label} <strong>{live?(key==="all"?notifications.length:key==="history"?(live.historical_pending===undefined?"—":`${live.historical_pending} to review${live.historical_issues?.length?" · review required":""}`):counts[key]):"—"}</strong></button>
                     ))}
                     <button className="home-compact-refresh" type="button" aria-label="Refresh activities" title="Refresh activities" disabled={!companyId||saving||loading} onClick={()=>setRefresh(v=>v+1)}><RefreshCw size={15} aria-hidden="true"/></button>
-                    <details className="home-compact-help"><summary aria-label="Notification information" title="Notification information"><Info size={15} aria-hidden="true"/></summary><p>Due within 7 days includes activities in progress and upcoming activities starting within the next seven days. Sign-offs are a subset of due and overdue tasks, not additional notifications. Counts may overlap. Activities refresh while this page is open. Escalation due means the configured threshold has been reached; recipient routing and external delivery are not enabled.</p></details>
+                    <details className="home-compact-help"><summary aria-label="Notification information" title="Notification information"><Info size={15} aria-hidden="true"/></summary><p>Due within 7 days includes activities in progress and upcoming activities starting within the next seven days. Sign-offs are a subset of due and overdue tasks, not additional notifications. Counts may overlap. Activities refresh while this page is open. Escalation due means the configured threshold has been reached; recipient routing and external delivery are not enabled. History / review includes pre-activation unverified and resolved activities; these are excluded from active notification counts. Historical completions confirmed retrospectively are not counted in current operational completion KPIs.</p></details>
                   </div>
                   {!live && !error && <p className="home-notification-disclaimer">{loading ? "Loading authorised activities…" : "Select a company to view its activities."}</p>}
-                  {live && !matching.length && <p className="home-live-success">No activities in this view.</p>}
+                  {viewingHistory&&live?.historical_issues?.map((issue,i)=><p key={i} className="home-live-error">{issue.flock_code}: {issue.message}</p>)}
+                  {viewingHistory&&live&&live.history_total===undefined&&<p className="home-notification-disclaimer">History is not available from the current backend. Check the Sandbox API deployment.</p>}
+                  {viewingHistory&&live&&live.history_total!==undefined&&<p className="home-notification-disclaimer">Historical review and audit history for active flocks only. Unverified does not mean overdue or completed. Older closed-flock history is retained in the flock register.</p>}
+                  {live && !matching.length && <p className="home-live-success">{viewingHistory&&loading?"Loading activity history…":"No activities in this view."}</p>}
                   {matching.length>0 && <div className="home-compact-scroll" tabIndex={0} aria-label="Activity register">
                     <table className="home-compact-table"><thead><tr><th scope="col">Activity</th><th scope="col">Farm / shed</th><th scope="col">Due date</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead><tbody>
                     {matching.map(item=>{
@@ -750,6 +782,7 @@ export default function HomePage() {
                     })}
                     </tbody></table>
                   </div>}
+                  {viewingHistory&&live&&((live.history_total??0)>(live.history_page_size??100)||historyPage>1)&&<div className="home-compact-filters"><button className="home-compact-filter" disabled={saving||loading||historyPage<=1} onClick={()=>{setHistoryPage(p=>p-1);setOpenActivity(null);}}>Previous</button><span>Page {historyPage} · {live.history_total??0} records</span><button className="home-compact-filter" disabled={saving||loading||historyPage*(live.history_page_size??100)>=(live.history_total??0)} onClick={()=>{setHistoryPage(p=>p+1);setOpenActivity(null);}}>Next</button></div>}
                 </div>
               </div>
             </div>

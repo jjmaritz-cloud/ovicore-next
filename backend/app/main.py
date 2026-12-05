@@ -1263,13 +1263,34 @@ def bmp_auto_sync(flock, user):
     if not flock.hatch_date or flock.hatch_date > today:
         return False
     state = flock.bmp_activity_state or {}
+    actor = {"account_name": "OviCore automatic scheduling", "triggered_by_user_id": user.id}
+    timestamp = datetime.utcnow().isoformat() + "Z"
     if state.get("version_id") == flock.bmp_snapshot.get("id"):
+        reconciled = bmp_ops.backfill_initial_history(state, flock.bmp_snapshot, flock.hatch_date,
+            flock.bmp_assignment_history, actor, timestamp)
+        if reconciled is not state:
+            flock.bmp_activity_state = reconciled
+            return True
         return False
     try:
-        flock.bmp_activity_state = bmp_ops.activate(
-            flock.bmp_snapshot, flock.hatch_date, today, state,
-            {"account_name": "OviCore automatic scheduling", "triggered_by_user_id": user.id},
-            datetime.utcnow().isoformat() + "Z")
+        # Capture the prior initial version before replacing its activation cutoff, where identifiable.
+        if state.get("version_id") and not state.get("initial_history_version_id"):
+            history = flock.bmp_assignment_history or []
+            prior = (history[-1].get("previous") or {}) if history else {}
+            if len(history) == 2 and prior.get("id") == state.get("version_id"):
+                state = bmp_ops.backfill_initial_history(state, prior, flock.hatch_date, history[:-1], actor, timestamp)
+            else:
+                state = {**state, "historical_review_required": True}
+        try:
+            flock.bmp_activity_state = bmp_ops.activate(
+                flock.bmp_snapshot, flock.hatch_date, today, state,
+                actor, timestamp, include_initial_history=True)
+        except ValueError as exc:
+            if state.get("version_id") or str(exc) != "Activity history limit exceeded; review the programme schedule":
+                raise
+            # Large pre-adoption history must not block a valid live schedule.
+            operational = bmp_ops.activate(flock.bmp_snapshot, flock.hatch_date, today, state, actor, timestamp)
+            flock.bmp_activity_state = {**operational, "historical_review_required": True}
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     return True
@@ -1288,10 +1309,14 @@ def bmp_activity_response(flock, user):
         policy = bmp_ops.resolve_policy(record, flock.bmp_snapshot,
             flock.bmp_assignment_history, flock.hatch_date)
         notification = bmp_ops.notification_state(record, policy, today_date)
+        admin_open = bool(bmp_operational_open(flock) and (user.is_global_admin or user.is_company_admin))
         records.append({**record, "display_status": status, **notification,
-                        "can_extend_deadline": bool(status in ("upcoming", "due", "overdue") and bmp_operational_open(flock) and (user.is_global_admin or user.is_company_admin))})
+                        "can_extend_deadline": bool(record["status"] == "pending" and admin_open),
+                        "can_exempt": bool(record["status"] in ("pending", "historical_unverified") and admin_open),
+                        "can_reconcile": bool(record["status"] == "historical_unverified" and admin_open),
+                        "can_complete_activity": bool(bmp_operational_open(flock) and (status in ("due", "overdue") or (status == "historical_unverified" and admin_open)))})
     return {"records": records, "today": today, "activated_version_id": state.get("version_id"),
-            "can_activate": False,
+            "can_activate": False, "historical_review_required": bool(state.get("historical_review_required")),
             "can_complete": bmp_operational_open(flock), "version_changed": bool(state and state.get("version_id") != version)}
 
 
@@ -1398,20 +1423,24 @@ def commercial_dashboard_flock(db, flock, farm_name, shed_name, today):
 
 @app.post("/api/bmp/action-centre")
 def bmp_action_centre(company_id: int,
-        current_user: models.AppUser = Depends(get_current_user), db: Session = Depends(get_db), scope: str | None = None):
+        current_user: models.AppUser = Depends(get_current_user), db: Session = Depends(get_db), scope: str | None = None,
+        history_page: int = 0):
     # Explicit tenant context, including for global administrators. Never return cross-company tasks.
     if not current_user.is_global_admin and current_user.company_id != company_id:
         raise HTTPException(403, "Company access required")
     company = db.query(Company).filter(Company.id == company_id, Company.active == True).with_for_update().first()
     if not company:
         raise HTTPException(404, "Company unavailable")
+    if history_page < 0:
+        raise HTTPException(422, "Invalid activity history page")
     if scope not in (None, "rearing", "commercial"):
         raise HTTPException(422, "Unsupported dashboard scope")
     if scope in ("rearing", "commercial") and not company.enable_layers:
         raise HTTPException(403, "Layer module unavailable")
     today_date = bmp_today()
     today = today_date.isoformat()
-    items, issues, dashboard_farms, dashboard_flocks = [], [], [], []
+    items, history_items, historical_issues, issues, dashboard_farms, dashboard_flocks = [], [], [], [], [], []
+    history_total, historical_pending = 0, 0
     for kind, (model, production_type, farm_type) in LAYER_BMP_TYPES.items():
         if scope and kind != scope:
             continue
@@ -1453,21 +1482,37 @@ def bmp_action_centre(company_id: int,
                 if not any(i["flock_code"] == flock.flock_code for i in issues):
                     issues.append({"flock_code": flock.flock_code, "message": "Valid hatch date or schedule required"})
             records = bmp_activity_response(flock, current_user)["records"]
+            if scope is None and state.get("historical_review_required"):
+                historical_issues.append({"flock_code": flock.flock_code, "message": "Historical reconstruction needs administrator review (activation dates, version history or record limit). No uncertain tasks were inferred."})
             if scope in ("rearing", "commercial"):
-                completed = [r for r in records if r["display_status"] == "completed"]
+                completed = [r for r in records if r["display_status"] == "completed" and not r.get("historical_resolution")]
                 dashboard_flocks[-1]["completion_history"] = [{"title": r.get("title"), "due_date": r.get("due_date"), "actual_date": r.get("actual_date"), "signed_at": r.get("signed_at"), "version": r.get("version")} for r in completed]
                 dashboard_flocks[-1]["completed"] = len(completed)
                 dashboard_flocks[-1]["on_time"] = sum(bool(r.get("actual_date") and r["actual_date"] <= r["due_date"]) for r in completed)
                 dashboard_flocks[-1]["schedule_issue"] = state.get("version_id") != flock.bmp_snapshot.get("id") or any(i["flock_code"] == flock.flock_code for i in issues)
             for record in records:
-                if record["display_status"] not in ("due", "overdue", "upcoming"):
-                    continue
-                items.append({**record, "company_id": company_id, "flock_id": flock.id,
+                active = record["display_status"] in ("due", "overdue", "upcoming")
+                if not active:
+                    if scope is not None:
+                        continue
+                    history_total += 1
+                    historical_pending += int(record["display_status"] == "historical_unverified")
+                    if not history_page:
+                        continue
+                target = items if active else history_items
+                target.append({**record, "company_id": company_id, "flock_id": flock.id,
                     "flock_code": flock.flock_code, "kind": kind, "production_type": production_type,
                     "farm_id": flock.farm_id, "shed_id": flock.shed_id, "farm_name": allowed[flock.farm_id], "shed_name": sheds.get(flock.shed_id, "Shed unavailable")})
     db.commit()
     items.sort(key=lambda r: (r["due_date"], r["start_date"], r["id"]))
     result = {"today": today, "items": items, "issues": issues}
+    if scope is None:
+        page_size = 100
+        history_items.sort(key=lambda r: (r["display_status"] != "historical_unverified", r["due_date"], r["id"]))
+        page = max(history_page, 1)
+        result.update(history=history_items[(page-1)*page_size:page*page_size], history_total=history_total,
+                      historical_pending=historical_pending, historical_issues=historical_issues,
+                      history_page=history_page, history_page_size=page_size)
     if scope in ("rearing", "commercial"):
         result.update(farms=dashboard_farms, flocks=dashboard_flocks)
     return result
@@ -1493,6 +1538,15 @@ def bmp_complete_layer(kind: str, flock_id: int, company_id: int, payload: schem
     if not bmp_operational_open(flock) or not payload.confirmed:
         raise HTTPException(409, "Active flock and explicit completion confirmation required")
     bmp_auto_sync(flock, current_user)
+    record = next((r for r in (flock.bmp_activity_state or {}).get("records", []) if r["id"] == payload.activity_id), None)
+    if record and record["status"] == "historical_unverified":
+        if not (current_user.is_global_admin or current_user.is_company_admin):
+            raise HTTPException(403, "Administrator approval required for historical completion")
+        if payload.expected_status != "historical_unverified" or payload.expected_due_date is None:
+            raise HTTPException(409, "Review the historical activity before confirming completion")
+    if record and ((payload.expected_status is not None and record["status"] != payload.expected_status) or
+                   (payload.expected_due_date is not None and record["due_date"] != payload.expected_due_date.isoformat())):
+        raise HTTPException(409, "Activity changed; refresh before confirming completion")
     try:
         flock.bmp_activity_state = bmp_ops.complete(flock.bmp_activity_state, payload.activity_id,
             payload.actual_date, bmp_today(), bmp_actor(current_user), datetime.utcnow().isoformat() + "Z", payload.comments)
@@ -1512,6 +1566,23 @@ def bmp_extend_layer_deadline(kind: str, flock_id: int, company_id: int, payload
     try:
         flock.bmp_activity_state = bmp_ops.extend_deadline(flock.bmp_activity_state, payload.activity_id,
             payload.expected_due_date, payload.revised_due_date, bmp_today(), bmp_actor(current_user),
+            datetime.utcnow().isoformat() + "Z", payload.reason)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    db.commit()
+    return bmp_activity_response(flock, current_user)
+
+
+@app.post("/api/bmp/layer-activities/{kind}/{flock_id}/resolve")
+def bmp_resolve_layer_activity(kind: str, flock_id: int, company_id: int, payload: schemas.BMPActivityResolutionIn,
+        current_user: models.AppUser = Depends(get_current_user), db: Session = Depends(get_db)):
+    flock, _ = layer_bmp_target(db, current_user, company_id, kind, flock_id, lock=True, admin_only=True)
+    if not bmp_operational_open(flock) or not payload.confirmed:
+        raise HTTPException(409, "Active flock and explicit approval required")
+    bmp_auto_sync(flock, current_user)
+    try:
+        flock.bmp_activity_state = bmp_ops.resolve_activity(flock.bmp_activity_state, payload.activity_id,
+            payload.expected_status, payload.expected_due_date, payload.action, bmp_actor(current_user),
             datetime.utcnow().isoformat() + "Z", payload.reason)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc

@@ -8,7 +8,7 @@ from uuid import uuid4
 MAX_ACTIVITIES = 5000
 
 
-def activate(snapshot, hatch, today, previous, actor, timestamp):
+def activate(snapshot, hatch, today, previous, actor, timestamp, include_initial_history=False):
     if not snapshot or not hatch or hatch > today:
         raise ValueError('An assigned BMP and a valid hatch date are required')
     state = previous or {}
@@ -23,7 +23,7 @@ def activate(snapshot, hatch, today, previous, actor, timestamp):
     keys = {(r['category'], r['title'].strip().casefold(), r['start_date']) for r in retained}
     # A moved one-off can be matched only when its title/category is unique in
     # both the retained records and new programme. Exact date keys cover repeats.
-    old_counts = Counter((r['category'], r['title'].strip().casefold()) for r in retained if r['schedule_type'] != 'recurring')
+    old_counts = Counter((r['category'], r['title'].strip().casefold()) for r in retained if r['schedule_type'] != 'recurring' and r['status'] not in ('historical_unverified', 'exempted') and not r.get('historical_resolution'))
     new_counts = Counter((t['category'], t['title'].strip().casefold()) for t in snapshot['tasks'] if t.get('schedule_type', 'once') != 'recurring' and t.get('requires_signoff', True))
     single_keys = {k for k, n in old_counts.items() if n == 1 and new_counts[k] == 1}
     for task in snapshot['tasks']:
@@ -42,7 +42,8 @@ def activate(snapshot, hatch, today, previous, actor, timestamp):
         for age in ages:
             first = hatch + timedelta(days=age)
             due = hatch + timedelta(days=end if mode == 'range' else age)
-            if due < today:
+            historical = due < today
+            if historical and not (include_initial_history and not state.get('version_id')):
                 continue
             key = (category, title.strip().casefold(), first.isoformat())
             if key in keys or (mode != 'recurring' and key[:2] in single_keys):
@@ -53,11 +54,15 @@ def activate(snapshot, hatch, today, previous, actor, timestamp):
                 title=title, category=category, instructions=task.get('instructions',''),
                 responsible=task.get('responsible','Farm Manager'), schedule_type=mode,
                 reminder_policy=reminder_policy(task),
-                start_date=first.isoformat(), due_date=due.isoformat(), status='pending',
+                start_date=first.isoformat(), due_date=due.isoformat(),
+                status='historical_unverified' if historical else 'pending',
+                **({'historical_origin': True, 'historical_cutoff': today.isoformat()} if historical else {}),
                 generated_at=timestamp, generated_by=actor))
             keys.add(key)
-    return dict(version_id=snapshot['id'], activated_on=today.isoformat(), activated_at=timestamp,
-                activated_by=actor, records=records)
+    return {**state, 'version_id': snapshot['id'], 'activated_on': today.isoformat(),
+            'activated_at': timestamp, 'activated_by': actor, 'records': records,
+            **({'initial_history_version_id': snapshot['id'], 'initial_history_cutoff': today.isoformat(),
+                'initial_history_hatch': hatch.isoformat()} if include_initial_history and not state.get('version_id') else {})}
 
 
 def complete(state, activity_id, actual, today, actor, timestamp, comments):
@@ -65,10 +70,15 @@ def complete(state, activity_id, actual, today, actor, timestamp, comments):
         raise ValueError('A valid actual completion date is required')
     records = [dict(r) for r in state['records']]
     record = next((r for r in records if r['id'] == activity_id), None)
-    if record is None or record['status'] != 'pending':
-        raise ValueError('Activity is not pending; reload the register')
+    if record is None or record['status'] not in ('pending', 'historical_unverified'):
+        raise ValueError('Activity cannot be completed; reload the register')
+    if record['status'] == 'historical_unverified' and not comments.strip():
+        raise ValueError('Historical completion requires supporting comments or evidence reference')
     if actual < date.fromisoformat(record['start_date']):
         raise ValueError('Completion date cannot precede the scheduled activity start')
+    if record['status'] == 'historical_unverified':
+        record['historical_resolution'] = {'action': 'confirmed_completed', 'reason': comments.strip(),
+                                           'resolved_by': actor, 'resolved_at': timestamp}
     record.update(status='completed', actual_date=actual.isoformat(), signed_at=timestamp,
                   signed_by=actor, comments=comments)
     return {**state, 'records': records}
@@ -172,4 +182,57 @@ def extend_deadline(state, activity_id, expected_due, revised_due, today, actor,
                         reason=reason.strip(), approved_by=actor, approved_at=timestamp))
     record.update(original_due_date=record.get('original_due_date', record['due_date']),
                   due_date=revised_due.isoformat(), deadline_extensions=history)
+    return {**state, 'records': records}
+
+
+def backfill_initial_history(state, snapshot, hatch, assignment_history, actor, timestamp):
+    """Recover omitted pre-activation occurrences only for an unambiguous initial version.
+
+    Never turn a reconstructed task into an overdue notification without an explicit decision.
+    A legacy multi-version history cannot establish the original activation cutoff reliably.
+    """
+    if not state or state.get('initial_history_version_id') or state.get('historical_review_required'):
+        return state
+    if (not hatch or state.get('version_id') != snapshot.get('id') or
+            len(assignment_history or []) > 1 or any(r.get('version_id') != snapshot['id'] for r in state.get('records', [])) or
+            any(entry.get('previous') or (entry.get('assigned') or {}).get('id') != snapshot['id'] for entry in (assignment_history or []))):
+        return {**state, 'historical_review_required': True}
+    try:
+        cutoff = date.fromisoformat(state['activated_on'])
+        candidates = activate(snapshot, hatch, cutoff, None, actor, timestamp, include_initial_history=True)
+    except (ValueError, KeyError, TypeError, OverflowError):
+        return {**state, 'historical_review_required': True}
+    def key(r):
+        return (r['category'], r['title'].strip().casefold(), r['start_date'],
+                r.get('original_due_date', r['due_date']), r['schedule_type'])
+    existing = {key(r) for r in state['records']}
+    generated = {key(r) for r in candidates['records']}
+    # Do not reconstruct from an amended hatch date or an inconsistent schedule.
+    if not existing.issubset(generated):
+        return {**state, 'historical_review_required': True}
+    added = [r for r in candidates['records'] if r['status'] == 'historical_unverified' and key(r) not in existing]
+    if len(state['records']) + len(added) > MAX_ACTIVITIES:
+        return {**state, 'historical_review_required': True}
+    return {**state, 'records': [*state['records'], *added],
+            'initial_history_version_id': snapshot['id'], 'initial_history_cutoff': cutoff.isoformat(),
+            'initial_history_hatch': hatch.isoformat()}
+
+
+def resolve_activity(state, activity_id, expected_status, expected_due, action, actor, timestamp, reason):
+    """Authorised exemption or return of a historical task to the live register."""
+    if not state or not reason.strip():
+        raise ValueError('An existing activity and approval reason are required')
+    records = [dict(r) for r in state['records']]
+    record = next((r for r in records if r['id'] == activity_id), None)
+    if not record or record['status'] != expected_status or record['due_date'] != expected_due.isoformat():
+        raise ValueError('Activity changed; refresh before approving')
+    if action == 'exempt' and record['status'] in ('pending', 'historical_unverified'):
+        next_status = 'exempted'
+    elif action == 'reopen' and record['status'] == 'historical_unverified':
+        next_status = 'pending'
+    else:
+        raise ValueError('Resolution is not permitted for this activity')
+    event = {'action': action, 'previous_status': record['status'], 'new_status': next_status,
+             'due_date': record['due_date'], 'reason': reason.strip(), 'approved_by': actor, 'approved_at': timestamp}
+    record.update(status=next_status, resolution_history=[*record.get('resolution_history', []), event])
     return {**state, 'records': records}

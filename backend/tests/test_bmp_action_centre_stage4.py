@@ -83,7 +83,8 @@ class ActionCentreTest(unittest.TestCase):
     def test_automatic_assignment_and_scope(self):
         self.assign(1,None)
         state=self.db.get(models.LayerRearingFlock,1).bmp_activity_state
-        self.assertEqual(len(state['records']),2)
+        self.assertEqual(len(state['records']),3)
+        self.assertEqual(sum(r['status']=='historical_unverified' for r in state['records']),1)
         a=self.centre(self.farm); b=self.centre(self.farm)
         self.assertEqual([i['id'] for i in a['items']],[i['id'] for i in b['items']])
         self.assertEqual({i['flock_code'] for i in a['items']},{'LR-1'})
