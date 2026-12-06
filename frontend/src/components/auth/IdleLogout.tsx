@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 
-const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
-const WARNING_MS = 2 * 60 * 1000;
+const IDLE_TIMEOUT_MS = 2 * 60 * 1000;
+const WARNING_MS = 1 * 60 * 1000;
 const ACTIVITY_EVENTS: Array<keyof WindowEventMap> = [
   "mousedown", "mousemove", "keydown", "scroll", "touchstart", "click",
 ];
@@ -18,7 +18,7 @@ export default function IdleLogout({ children }: { children: React.ReactNode }) 
   const [phase, setPhase] = useState<Phase>("active");
   const phaseRef = useRef<Phase>("active");
   const deadline = useRef(0);
-  const [seconds, setSeconds] = useState(120);
+  const [seconds, setSeconds] = useState(Math.ceil(WARNING_MS / 1000));
   const [logoutStatus, setLogoutStatus] = useState<"pending" | "done" | "failed">("pending");
   const nextPath = useRef("/home");
   const dialog = useRef<HTMLDialogElement>(null);
