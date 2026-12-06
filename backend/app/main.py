@@ -131,6 +131,8 @@ app.include_router(flock_purge.router)
 app.include_router(company_deletion.router)
 from .feed_catalog.silos import make_silo_router, FeedSilo, FeedSiloShed
 app.include_router(make_silo_router(get_db, get_current_user))
+from .feed_catalog.shed_inventory import make_shed_feed_router, ShedFeedCapacity
+app.include_router(make_shed_feed_router(get_db, get_current_user))
 
 app.include_router(
     make_feed_catalog_router(
@@ -2495,6 +2497,8 @@ def update_broiler_shed(
     data = payload.model_dump(exclude_unset=True)
 
     if "farm_id" in data:
+        if data["farm_id"] != shed.farm_id and db.get(ShedFeedCapacity, shed.id):
+            raise HTTPException(409, "Shed has feed inventory history; use a reviewed relocation process.")
         if data["farm_id"] != shed.farm_id and db.query(FeedSiloShed).filter_by(shed_id=shed.id).first():
             raise HTTPException(409, "Disconnect feed silo links before moving this shed to another farm.")
         target_farm = require_farm_access(
@@ -2618,6 +2622,8 @@ def delete_broiler_shed(
     if db.query(FeedSiloShed).filter_by(shed_id=shed.id).first():
         raise HTTPException(409, "Shed has feed silo connections. Set the shed inactive instead.")
 
+    if db.get(ShedFeedCapacity, shed.id):
+        raise HTTPException(409, "Shed has feed inventory configuration. Set inactive instead.")
     db.delete(shed)
     db.commit()
 

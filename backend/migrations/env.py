@@ -5,7 +5,7 @@ from sqlalchemy import engine_from_config, pool
 
 from app.db import Base, DATABASE_URL
 from app import models  # noqa: F401
-from app.feed_catalog import silos  # noqa: F401
+from app.feed_catalog import silos, shed_inventory  # noqa: F401
 
 
 config = context.config
