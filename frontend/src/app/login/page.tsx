@@ -31,7 +31,8 @@ function getSafeNextPath(): string {
   if (
     !requestedPath ||
     !requestedPath.startsWith("/") ||
-    requestedPath.startsWith("//")
+    requestedPath.startsWith("//") ||
+    requestedPath.includes("\\") || /[\u0000-\u001f\u007f]/.test(requestedPath)
   ) {
     return "/home";
   }
@@ -51,8 +52,10 @@ export default function LoginPage() {
 
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
+  const [expiryReason, setExpiryReason] = useState<string | null>(null);
 
   useEffect(() => {
+    setExpiryReason(new URLSearchParams(window.location.search).get("reason"));
     const nextPath = getSafeNextPath();
     const mobileLogin = nextPath.startsWith("/mobile");
     const storedPreference = window.localStorage.getItem(
@@ -251,6 +254,12 @@ export default function LoginPage() {
             </p>
           </div>
 
+          {(expiryReason === "idle" || expiryReason === "expired") && (
+            <div role="status" style={{ background: "#fff5df", border: "1px solid #dfc68e", color: "#694b0c", borderRadius: 10, padding: 14, marginBottom: 18, fontSize: 14, lineHeight: 1.5 }}>
+              <strong style={{ display: "block", marginBottom: 4 }}>Session expired</strong>
+              {expiryReason === "idle" ? "You were automatically signed out due to inactivity." : "Your OviCore session is no longer valid."} Sign in again to continue.
+            </div>
+          )}
           <form onSubmit={handleSubmit}>
             <div className="field-group">
               <label htmlFor="email">Email address</label>

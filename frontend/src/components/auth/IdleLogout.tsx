@@ -1,277 +1,154 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 
-const API_BASE = '';
-
-const IDLE_TIMEOUT_MINUTES = 30;
-const WARNING_MINUTES = 2;
-
-const IDLE_TIMEOUT_MS = IDLE_TIMEOUT_MINUTES * 60 * 1000;
-const WARNING_TIMEOUT_MS =
-  (IDLE_TIMEOUT_MINUTES - WARNING_MINUTES) * 60 * 1000;
-
+const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+const WARNING_MS = 2 * 60 * 1000;
 const ACTIVITY_EVENTS: Array<keyof WindowEventMap> = [
-  "mousedown",
-  "mousemove",
-  "keydown",
-  "scroll",
-  "touchstart",
-  "click",
+  "mousedown", "mousemove", "keydown", "scroll", "touchstart", "click",
 ];
 
-type IdleLogoutProps = {
-  children: React.ReactNode;
-};
+type Phase = "active" | "warning" | "expired" | "manual";
 
-export default function IdleLogout({ children }: IdleLogoutProps) {
+export default function IdleLogout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const router = useRouter();
+  const exempt = pathname === "/login" || pathname === "/forgot-password" ||
+    pathname === "/reset-password" || pathname === "/mobile" || pathname.startsWith("/mobile/");
+  const [phase, setPhase] = useState<Phase>("active");
+  const phaseRef = useRef<Phase>("active");
+  const deadline = useRef(0);
+  const [seconds, setSeconds] = useState(120);
+  const [logoutStatus, setLogoutStatus] = useState<"pending" | "done" | "failed">("pending");
+  const nextPath = useRef("/home");
+  const dialog = useRef<HTMLDialogElement>(null);
+  const busy = useRef(false);
 
-  const warningTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const logoutTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastResetRef = useRef(0);
+  const changePhase = useCallback((value: Phase) => {
+    phaseRef.current = value;
+    setPhase(value);
+  }, []);
 
-  const [showWarning, setShowWarning] = useState(false);
-  const [loggingOut, setLoggingOut] = useState(false);
-
-  const isPublicPage =
-    pathname === "/login" ||
-    pathname === "/forgot-password" ||
-    pathname === "/reset-password";
-
-  // Mobile uses the separate 14-day remembered-session policy.
-  // Do not let the desktop 30-minute idle timer fight farm users
-  // or make offline daily entry inaccessible.
-  const isMobilePage =
-    pathname === "/mobile" || pathname.startsWith("/mobile/");
-
-  const isTimerExempt = isPublicPage || isMobilePage;
-
-  const clearTimers = useCallback(() => {
-    if (warningTimerRef.current) {
-      clearTimeout(warningTimerRef.current);
-      warningTimerRef.current = null;
-    }
-
-    if (logoutTimerRef.current) {
-      clearTimeout(logoutTimerRef.current);
-      logoutTimerRef.current = null;
+  const finishLogout = useCallback(async () => {
+    if (busy.current) return;
+    busy.current = true;
+    setLogoutStatus("pending");
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 8000);
+    try {
+      const response = await fetch("/api/auth/logout", {
+        method: "POST", credentials: "include", cache: "no-store", signal: controller.signal,
+      });
+      if (!response.ok) throw new Error("Logout request failed");
+      setLogoutStatus("done");
+      if (phaseRef.current === "manual") window.location.replace("/login");
+    } catch {
+      // Never restore protected content if logout could not be confirmed.
+      setLogoutStatus("failed");
+    } finally {
+      window.clearTimeout(timeout);
+      busy.current = false;
     }
   }, []);
 
-  const logout = useCallback(
-    async (reason: "manual" | "idle" = "manual") => {
-      if (loggingOut) return;
+  const beginLogout = useCallback((reason: "expired" | "manual") => {
+    if (phaseRef.current === "expired" || phaseRef.current === "manual") return;
+    nextPath.current = window.location.pathname + window.location.search;
+    document.documentElement.dataset.ovicoreSessionLocked = "true";
+    changePhase(reason);
+    try {
+      window.localStorage.removeItem("ovicore_selected_company_id");
+      window.localStorage.removeItem("ovicore_mobile_cached_user");
+    } catch { /* Storage may be unavailable; still attempt server logout. */ }
+    void finishLogout();
+  }, [changePhase, finishLogout]);
 
-      setLoggingOut(true);
-      clearTimers();
+  const checkDeadline = useCallback(() => {
+    if (phaseRef.current === "expired" || phaseRef.current === "manual") return;
+    const remaining = deadline.current - Date.now();
+    if (remaining <= 0) {
+      beginLogout("expired");
+    } else if (remaining <= WARNING_MS) {
+      setSeconds(Math.ceil(remaining / 1000));
+      changePhase("warning");
+    }
+  }, [beginLogout, changePhase]);
 
-      try {
-        await fetch(`${API_BASE}/api/auth/logout`, {
-          method: "POST",
-          credentials: "include",
-        });
-      } catch (error) {
-        console.error("Logout request failed:", error);
-      } finally {
-        if (reason === "idle") {
-          window.sessionStorage.setItem(
-            "ovicore_logout_message",
-            "You were signed out because your session was inactive."
-          );
-        }
-
-        router.replace("/login");
-        router.refresh();
-      }
-    },
-    [clearTimers, loggingOut, router]
-  );
-
-  const startTimers = useCallback(() => {
-    if (isTimerExempt || loggingOut) return;
-
-    clearTimers();
-    setShowWarning(false);
-
-    warningTimerRef.current = setTimeout(() => {
-      setShowWarning(true);
-    }, WARNING_TIMEOUT_MS);
-
-    logoutTimerRef.current = setTimeout(() => {
-      void logout("idle");
-    }, IDLE_TIMEOUT_MS);
-  }, [clearTimers, isTimerExempt, loggingOut, logout]);
-
-  const registerActivity = useCallback(() => {
-    if (isTimerExempt || loggingOut) return;
-
-    const now = Date.now();
-
-    if (now - lastResetRef.current < 1000) return;
-
-    lastResetRef.current = now;
-    startTimers();
-  }, [isTimerExempt, loggingOut, startTimers]);
+  const staySignedIn = useCallback(() => {
+    if (phaseRef.current !== "warning") return;
+    if (Date.now() >= deadline.current) { beginLogout("expired"); return; }
+    deadline.current = Date.now() + IDLE_TIMEOUT_MS;
+    changePhase("active");
+  }, [beginLogout, changePhase]);
 
   useEffect(() => {
-    if (isTimerExempt) {
-      clearTimers();
-      setShowWarning(false);
-      return;
-    }
-
-    startTimers();
-
-    ACTIVITY_EVENTS.forEach((eventName) => {
-      window.addEventListener(eventName, registerActivity, {
-        passive: true,
-      });
-    });
-
-    return () => {
-      clearTimers();
-
-      ACTIVITY_EVENTS.forEach((eventName) => {
-        window.removeEventListener(eventName, registerActivity);
-      });
+    if (exempt) return;
+    deadline.current = Date.now() + IDLE_TIMEOUT_MS;
+    const onActivity = (event: Event) => {
+      checkDeadline();
+      if (phaseRef.current === "active") {
+        deadline.current = Date.now() + IDLE_TIMEOUT_MS;
+      } else if (!(event.target instanceof Node && dialog.current?.contains(event.target))) {
+        // A suspended tab may wake on a click before React paints the modal.
+        if (event.cancelable) event.preventDefault();
+        event.stopImmediatePropagation();
+      }
     };
-  }, [clearTimers, isTimerExempt, registerActivity, startTimers]);
+    const tick = window.setInterval(checkDeadline, 1000);
+    ACTIVITY_EVENTS.forEach(name => window.addEventListener(name, onActivity, { passive: false, capture: true }));
+    document.addEventListener("visibilitychange", checkDeadline);
+    window.addEventListener("focus", checkDeadline);
+    window.addEventListener("pageshow", checkDeadline);
+    return () => {
+      window.clearInterval(tick);
+      ACTIVITY_EVENTS.forEach(name => window.removeEventListener(name, onActivity, true));
+      document.removeEventListener("visibilitychange", checkDeadline);
+      window.removeEventListener("focus", checkDeadline);
+      window.removeEventListener("pageshow", checkDeadline);
+    };
+  }, [exempt, checkDeadline]);
+
+  useEffect(() => {
+    const element = dialog.current;
+    if (phase !== "active" && !exempt && element && !element.open) element.showModal();
+    return () => { if (element?.open) element.close(); };
+  }, [phase, exempt]);
+
+  const locked = phase === "expired" || phase === "manual";
+  const signIn = () => window.location.replace(`/login?reason=idle&next=${encodeURIComponent(nextPath.current)}`);
 
   return (
     <>
-      {children}
-
-      {showWarning && !isTimerExempt ? (
-        <div className="idle-overlay" role="dialog" aria-modal="true">
-          <div className="idle-dialog">
-            <div className="idle-icon">!</div>
-
-            <div className="idle-eyebrow">SESSION EXPIRING</div>
-
-            <h2>Are you still working?</h2>
-
-            <p>
-              OviCore will automatically sign you out in approximately{" "}
-              {WARNING_MINUTES} minutes because no activity has been detected.
-            </p>
-
-            <div className="idle-actions">
-              <button
-                type="button"
-                className="idle-secondary"
-                onClick={() => void logout("manual")}
-                disabled={loggingOut}
-              >
-                Sign out now
-              </button>
-
-              <button
-                type="button"
-                className="idle-primary"
-                onClick={() => {
-                  lastResetRef.current = Date.now();
-                  startTimers();
-                }}
-                disabled={loggingOut}
-              >
-                Continue working
-              </button>
-            </div>
+      {!locked || exempt ? children : <div className="session-locked" aria-hidden="true" />}
+      {phase !== "active" && !exempt && (
+        <dialog ref={dialog} className="session-dialog" aria-labelledby="session-title" aria-describedby="session-detail"
+          onCancel={event => event.preventDefault()}>
+          <div className="session-icon" aria-hidden="true">{locked ? "🔒" : "!"}</div>
+          <div className="session-eyebrow">OVICORE · SESSION SECURITY</div>
+          <h2 id="session-title">{phase === "expired" ? "Session expired" : phase === "manual" ? "Signing out" : "Are you still working?"}</h2>
+          <p id="session-detail">{phase === "expired" ? "Your session has expired due to inactivity. Sign in again to continue." : phase === "manual" ? "Your OviCore session is being closed." : "OviCore will sign you out due to inactivity. Save any unfinished work after choosing Stay signed in."}</p>
+          {phase === "warning" && <div className="session-countdown" aria-label="Time remaining">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}</div>}
+          {locked && logoutStatus === "pending" && <p role="status">Closing your session…</p>}
+          {locked && logoutStatus === "failed" && <p role="alert">Could not confirm sign-out. Your screen remains locked. Check your connection and retry.</p>}
+          <div className="session-actions">
+            {phase === "warning" ? <><button type="button" className="secondary" onClick={() => beginLogout("manual")}>Sign out now</button><button type="button" autoFocus onClick={staySignedIn}>Stay signed in</button></> : logoutStatus === "failed" ? <button type="button" onClick={() => void finishLogout()}>Retry sign-out</button> : phase === "expired" ? <button type="button" disabled={logoutStatus !== "done"} onClick={signIn}>Sign in again</button> : null}
           </div>
-
-          <style jsx>{`
-            .idle-overlay {
-              position: fixed;
-              inset: 0;
-              z-index: 99999;
-              display: grid;
-              place-items: center;
-              padding: 24px;
-              background: rgba(3, 24, 17, 0.58);
-              backdrop-filter: blur(5px);
-            }
-
-            .idle-dialog {
-              width: min(100%, 440px);
-              padding: 26px;
-              border: 1px solid #d7e5dc;
-              border-radius: 18px;
-              background: #ffffff;
-              box-shadow: 0 28px 80px rgba(0, 32, 22, 0.28);
-            }
-
-            .idle-icon {
-              width: 40px;
-              height: 40px;
-              display: grid;
-              place-items: center;
-              margin-bottom: 18px;
-              border-radius: 12px;
-              background: #fff2d9;
-              color: #946000;
-              font-size: 22px;
-              font-weight: 950;
-            }
-
-            .idle-eyebrow {
-              color: #9a6800;
-              font-size: 10px;
-              font-weight: 900;
-              letter-spacing: 0.09em;
-            }
-
-            h2 {
-              margin: 7px 0 8px;
-              color: #123d2e;
-              font-size: 24px;
-              letter-spacing: -0.03em;
-            }
-
-            p {
-              margin: 0;
-              color: #637a70;
-              font-size: 13px;
-              line-height: 1.6;
-            }
-
-            .idle-actions {
-              display: flex;
-              justify-content: flex-end;
-              gap: 9px;
-              margin-top: 24px;
-            }
-
-            button {
-              min-height: 40px;
-              padding: 0 15px;
-              border-radius: 9px;
-              font-size: 12px;
-              font-weight: 850;
-              cursor: pointer;
-            }
-
-            .idle-secondary {
-              border: 1px solid #ccdcd3;
-              background: #ffffff;
-              color: #31594a;
-            }
-
-            .idle-primary {
-              border: 1px solid #086445;
-              background: #086445;
-              color: #ffffff;
-            }
-
-            button:disabled {
-              cursor: wait;
-              opacity: 0.65;
-            }
-          `}</style>
-        </div>
-      ) : null}
+        </dialog>
+      )}
+      <style jsx>{`
+        .session-locked { position: fixed; inset: 0; background: #aeb5b1; z-index: 99998; }
+        .session-dialog { position: fixed; inset: 0; margin: auto; width: min(calc(100% - 32px), 440px); max-height: calc(100% - 32px); overflow: auto; box-sizing: border-box; padding: 26px; border: 1px solid #d7e5dc; border-radius: 16px; background: white; color: #123d2e; box-shadow: 0 24px 70px #10271c55; }
+        .session-dialog::backdrop { background: rgba(35, 43, 39, .66); backdrop-filter: grayscale(1) blur(8px); }
+        .session-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: #fff2d9; color: #946000; font-size: 24px; font-weight: 800; margin-bottom: 14px; }
+        .session-eyebrow { color: #687970; font-size: 11px; font-weight: 800; letter-spacing: .08em; }
+        h2 { margin: 8px 0; font-size: 25px; line-height: 1.2; }
+        p { font-size: 14px; line-height: 1.6; color: #53665c; margin: 10px 0; }
+        .session-countdown { font-size: 34px; font-variant-numeric: tabular-nums; font-weight: 750; color: #946000; margin-top: 14px; }
+        .session-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 22px; }
+        button { min-height: 44px; padding: 10px 16px; border: 1px solid #086445; border-radius: 8px; background: #086445; color: white; font-size: 14px; font-weight: 700; cursor: pointer; }
+        button.secondary { background: white; color: #31594a; border-color: #ccdcd3; }
+        button:disabled { opacity: .5; cursor: wait; }
+      `}</style>
     </>
   );
 }

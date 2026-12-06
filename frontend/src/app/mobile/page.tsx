@@ -99,7 +99,7 @@ function redirectToMobileLogin() {
   // Keep cached farm data and IndexedDB drafts. Only the remembered
   // identity is cleared, so unsynced production entries are never lost.
   clearRememberedMobileAuth();
-  window.location.replace("/login?next=%2Fmobile");
+  window.location.replace("/login?reason=expired&next=%2Fmobile");
 }
 
 function endMobileSession() {

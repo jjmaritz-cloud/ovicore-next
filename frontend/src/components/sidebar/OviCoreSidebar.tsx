@@ -52,7 +52,6 @@ const API_BASE = "";
 const SELECTED_COMPANY_STORAGE_KEY =
   "ovicore_selected_company_id";
 
-const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 
 function getUserRole(
   user: CurrentUser | null
@@ -265,7 +264,7 @@ export default function OviCoreSidebar({
         );
 
         if (response.status === 401) {
-          router.replace("/login");
+          if (document.documentElement.dataset.ovicoreSessionLocked !== "true") window.location.replace(`/login?reason=expired&next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
           return;
         }
 
@@ -317,7 +316,7 @@ export default function OviCoreSidebar({
         );
 
         if (response.status === 401) {
-          router.replace("/login");
+          if (document.documentElement.dataset.ovicoreSessionLocked !== "true") window.location.replace(`/login?reason=expired&next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
           return;
         }
 
@@ -524,45 +523,6 @@ export default function OviCoreSidebar({
         window.location.replace("/login");
       }
     }, [router]);
-
-  useEffect(() => {
-    if (!currentUser) {
-      return;
-    }
-
-    let idleTimer: number;
-
-    const resetIdleTimer = () => {
-      window.clearTimeout(idleTimer);
-
-      idleTimer = window.setTimeout(() => {
-        void logout();
-      }, IDLE_TIMEOUT_MS);
-    };
-
-    const activityEvents: Array<keyof WindowEventMap> = [
-      "mousedown",
-      "keydown",
-      "touchstart",
-      "scroll",
-    ];
-
-    activityEvents.forEach((eventName) => {
-      window.addEventListener(eventName, resetIdleTimer, {
-        passive: true,
-      });
-    });
-
-    resetIdleTimer();
-
-    return () => {
-      window.clearTimeout(idleTimer);
-
-      activityEvents.forEach((eventName) => {
-        window.removeEventListener(eventName, resetIdleTimer);
-      });
-    };
-  }, [currentUser, logout]);
 
   const roleLabel =
     role === "global_admin"

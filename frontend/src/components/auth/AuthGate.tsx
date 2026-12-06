@@ -90,12 +90,13 @@ export default function AuthGate({
       controller.abort();
     }, AUTH_CHECK_TIMEOUT_MS);
 
-    async function redirectToLogin() {
+    async function redirectToLogin(expired = false) {
       const query = window.location.search;
       const nextPath = `${pathname}${query}`;
 
       window.localStorage.removeItem("ovicore_selected_company_id");
-      router.replace(`/login?next=${encodeURIComponent(nextPath)}`);
+      if (expired) window.localStorage.removeItem(MOBILE_USER_CACHE_KEY);
+      router.replace(`/login?${expired ? "reason=expired&" : ""}next=${encodeURIComponent(nextPath)}`);
     }
 
     async function checkSession() {
@@ -111,7 +112,7 @@ export default function AuthGate({
         // A real 401 from the server is authoritative. Do not use an offline
         // fallback when the server has explicitly rejected the session.
         if (response.status === 401) {
-          if (!cancelled) await redirectToLogin();
+          if (!cancelled) await redirectToLogin(rememberedMobileSession);
           return;
         }
 
@@ -150,13 +151,14 @@ export default function AuthGate({
   }, [pathname, router, sessionChecked]);
 
   useEffect(() => {
-    if (!authorised || pathname === "/login" || !navigator.onLine) return;
+    if (!authorised || pathname === "/login") return;
 
     let cancelled = false;
 
     async function sendActivity(eventType: "page_view" | "heartbeat") {
       try {
-        await fetch("/api/auth/activity", {
+        if (!navigator.onLine || document.documentElement.dataset.ovicoreSessionLocked === "true") return;
+        const response = await fetch("/api/auth/activity", {
           method: "POST",
           credentials: "include",
           headers: {
@@ -169,6 +171,11 @@ export default function AuthGate({
           }),
           keepalive: true,
         });
+        if (response.status === 401 && !cancelled && document.documentElement.dataset.ovicoreSessionLocked !== "true") {
+          window.localStorage.removeItem(MOBILE_USER_CACHE_KEY);
+          window.localStorage.removeItem("ovicore_selected_company_id");
+          window.location.replace(`/login?reason=expired&next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+        }
       } catch {
         // Activity tracking must never interrupt normal app use.
       }
@@ -186,8 +193,15 @@ export default function AuthGate({
       }
     }, ACTIVITY_HEARTBEAT_MS);
 
+    const onResume = () => {
+      if (document.visibilityState === "visible") void sendActivity("heartbeat");
+    };
+    document.addEventListener("visibilitychange", onResume);
+    window.addEventListener("online", onResume);
     return () => {
       cancelled = true;
+      document.removeEventListener("visibilitychange", onResume);
+      window.removeEventListener("online", onResume);
       window.clearInterval(heartbeatId);
     };
   }, [authorised, pathname]);
