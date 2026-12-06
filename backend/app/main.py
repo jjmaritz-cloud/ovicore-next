@@ -129,6 +129,8 @@ app.include_router(standards.router)
 app.include_router(daily_data_import.router)
 app.include_router(flock_purge.router)
 app.include_router(company_deletion.router)
+from .feed_catalog.silos import make_silo_router, FeedSilo, FeedSiloShed
+app.include_router(make_silo_router(get_db, get_current_user))
 
 app.include_router(
     make_feed_catalog_router(
@@ -2278,6 +2280,9 @@ def delete_broiler_farm(
             ),
         )
 
+    if db.query(FeedSilo).filter_by(farm_id=farm.id).first():
+        raise HTTPException(409, "Farm has registered feed silos. Set the farm inactive instead.")
+
     db.delete(farm)
     db.commit()
 
@@ -2471,6 +2476,7 @@ def update_broiler_shed(
     shed = (
         db.query(BroilerShed)
         .filter(BroilerShed.id == shed_id)
+        .with_for_update()
         .first()
     )
 
@@ -2489,6 +2495,8 @@ def update_broiler_shed(
     data = payload.model_dump(exclude_unset=True)
 
     if "farm_id" in data:
+        if data["farm_id"] != shed.farm_id and db.query(FeedSiloShed).filter_by(shed_id=shed.id).first():
+            raise HTTPException(409, "Disconnect feed silo links before moving this shed to another farm.")
         target_farm = require_farm_access(
             db,
             current_user,
@@ -2606,6 +2614,9 @@ def delete_broiler_shed(
                 "placement plans. Set the shed inactive instead."
             ),
         )
+
+    if db.query(FeedSiloShed).filter_by(shed_id=shed.id).first():
+        raise HTTPException(409, "Shed has feed silo connections. Set the shed inactive instead.")
 
     db.delete(shed)
     db.commit()
