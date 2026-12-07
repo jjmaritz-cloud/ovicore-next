@@ -91,6 +91,10 @@ export const adminMenu: SidebarMenuConfig = {
           href: "/admin/data-import",
         },
         {
+          label: "Integration Manager",
+          href: "/admin/integrations",
+        },
+        {
           label: "Flock Purge",
           href: "/admin/flock-purge",
           allowedRoles: ["global_admin"],

@@ -1,0 +1,116 @@
+import hashlib
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+from app.db import get_db
+from app.models import Company, BroilerShed, BroilerFarm
+from app.routers.auth import get_current_user
+from .engine import MAX_BYTES, METRICS, read_rows, normalize_day, normalize_value
+from .models import ImportProfile, ImportBatch, Observation
+
+router = APIRouter(prefix='/api/admin/integrations', tags=['Integrations'])
+
+class MetricMapping(BaseModel):
+    column: str = Field(min_length=1,max_length=160)
+    unit: str = Field(min_length=1,max_length=20)
+
+class ProfileIn(BaseModel):
+    name: str = Field(min_length=1,max_length=120)
+    source: str = Field(min_length=1,max_length=120)
+    date_column: str = Field(min_length=1,max_length=160)
+    date_format: str = '%Y-%m-%d'
+    shed_column: str = Field(min_length=1,max_length=160)
+    shed_map: dict[str,int]
+    metrics: dict[str,MetricMapping]
+
+def authorize(db,user,company_id):
+    if not user.is_global_admin:
+        raise HTTPException(403,'Global Admin access required')
+    if not db.query(Company).filter_by(id=company_id,active=True).first():
+        raise HTTPException(404,'Active company not found')
+
+def company_sheds(db,company_id):
+    return db.query(BroilerShed).join(BroilerFarm, BroilerFarm.id==BroilerShed.farm_id).filter(BroilerShed.company_id==company_id,BroilerFarm.company_id==company_id).all()
+
+def serialize(p):
+    return {'id':p.id,'name':p.name,'source':p.source,'config':p.config}
+
+@router.get('/{company_id}')
+def settings(company_id:int, user=Depends(get_current_user),db:Session=Depends(get_db)):
+    authorize(db,user,company_id)
+    return {'metrics':METRICS,'sheds':[{'id':s.id,'name':s.shed_name,'farm_id':s.farm_id} for s in company_sheds(db,company_id)],'profiles':[serialize(p) for p in db.query(ImportProfile).filter_by(company_id=company_id).order_by(ImportProfile.id).all()], 'history':[{'id':b.id,'filename':b.filename,'profile_id':b.profile_id,'summary':b.summary,'created_at':b.created_at} for b in db.query(ImportBatch).filter_by(company_id=company_id).order_by(ImportBatch.id.desc()).limit(30)]}
+
+@router.post('/{company_id}/profiles')
+def create_profile(company_id:int,payload:ProfileIn,user=Depends(get_current_user),db:Session=Depends(get_db)):
+    authorize(db,user,company_id)
+    if not payload.name.strip() or not payload.source.strip() or payload.date_format not in {'%Y-%m-%d','%d/%m/%Y','%d-%m-%Y'}:
+        raise HTTPException(400,'Invalid profile name, source or date format')
+    ids={s.id for s in company_sheds(db,company_id)}
+    if not payload.shed_map or len(payload.shed_map)>1000 or any(not k.strip() or k!=k.strip() or v not in ids for k,v in payload.shed_map.items()):
+        raise HTTPException(400,'Shed mapping must contain exact external IDs and sheds in this company')
+    if not payload.metrics or any(k not in METRICS or m.unit not in METRICS[k] for k,m in payload.metrics.items()):
+        raise HTTPException(400,'Invalid metric/unit mapping')
+    # Silo inventory needs independent physical silo identity; not a shed metric.
+    if 'silo_stock_kg' in payload.metrics:
+        raise HTTPException(400,'Physical silo mapping is not available in V1')
+    p=ImportProfile(company_id=company_id,name=payload.name.strip(),source=payload.source.strip().casefold(),config=payload.model_dump(),actor_id=user.id)
+    db.add(p)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback(); raise HTTPException(409,'Profile name already exists')
+    return serialize(p)
+
+@router.post('/{company_id}/import')
+async def ingest(company_id:int,profile_id:int=Form(...),commit:bool=Form(False),preview_sha256:str=Form(''),file:UploadFile=File(...),user=Depends(get_current_user),db:Session=Depends(get_db)):
+    authorize(db,user,company_id)
+    profile=db.query(ImportProfile).filter_by(id=profile_id,company_id=company_id).first()
+    if not profile: raise HTTPException(404,'Profile not found')
+    content=await file.read(MAX_BYTES+1)
+    digest=hashlib.sha256(content).hexdigest()
+    if commit and preview_sha256!=digest: raise HTTPException(409,'Preview the same file before committing')
+    try:
+        headers,rows=read_rows(file.filename or '',content)
+    except Exception:
+        raise HTTPException(400,'Invalid or oversized CSV/XLSX; verify headers and limits')
+    c=profile.config
+    required={c['date_column'],c['shed_column']}|{m['column'] for m in c['metrics'].values()}
+    if not required.issubset(headers): raise HTTPException(400,'Missing columns: '+', '.join(sorted(required-set(headers))))
+    valid_sheds={s.id for s in company_sheds(db,company_id)}
+    errors=[]; candidates={}; unchanged=0
+    for n,row in rows:
+        try:
+            day=normalize_day(row.get(c['date_column'],''),c['date_format'])
+            shed=c['shed_map'].get(row.get(c['shed_column'],'').strip())
+            if shed not in valid_sheds: raise ValueError('unmapped or unavailable shed')
+            for metric,m in c['metrics'].items():
+                raw=row.get(m['column'],'').strip()
+                if not raw: continue
+                val=normalize_value(metric,m['unit'],raw)
+                key=(shed,day,metric)
+                if key in candidates: raise ValueError('duplicate shed/date/metric in file')
+                candidates[key]=(val,{'row':n,'external_shed':row[c['shed_column']],'raw_date':row[c['date_column']],'column':m['column'],'unit':m['unit'],'value':raw})
+        except (ValueError,KeyError,OverflowError) as e:
+            errors.append(f'Row {n}: {e}')
+    if not candidates: errors.append('No mapped observations found')
+    if candidates:
+        days=[k[1] for k in candidates]
+        existing=db.query(Observation).filter(Observation.company_id==company_id,Observation.source==profile.source,Observation.day>=min(days),Observation.day<=max(days)).all()
+        for o in existing:
+            k=(o.shed_id,o.day,o.metric)
+            if k in candidates:
+                if o.value==candidates[k][0]: unchanged+=1; del candidates[k]
+                else: errors.append(f'Existing observation conflicts: shed {o.shed_id}, {o.day}, {o.metric}')
+    result={'sha256':digest,'rows':len(rows),'new':len(candidates),'unchanged':unchanged,'errors':errors[:100],'error_count':len(errors),'committed':False,'sample':[{'shed_id':k[0],'date':str(k[1]),'metric':k[2],'value':v[0]} for k,v in list(candidates.items())[:25]]}
+    if errors or not commit: return result
+    batch=ImportBatch(company_id=company_id,profile_id=profile.id,filename=(file.filename or '')[:255],sha256=digest,actor_id=user.id,summary={k:result[k] for k in ('rows','new','unchanged')})
+    try:
+        db.add(batch); db.flush()
+        for (shed,day,metric),(value,raw) in candidates.items():
+            db.add(Observation(company_id=company_id,batch_id=batch.id,source=profile.source,shed_id=shed,day=day,metric=metric,value=value,raw=raw))
+        db.commit()
+    except IntegrityError:
+        db.rollback(); raise HTTPException(409,'Concurrent import conflict; preview again')
+    result['committed']=True; result['batch_id']=batch.id
+    return result
