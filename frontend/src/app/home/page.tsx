@@ -287,6 +287,7 @@ const modules: ModuleCard[] = [
   },
 ];
 
+type ApprovalNotice = {version_id:number;company_id:number;name:string;version:number;production_type:string;label:string};
 type NotificationKind = "overdue" | "today" | "upcoming" | "signoff" | "escalation" | "history";
 type ReviewMode = "complete" | "extend" | "exempt" | "reopen";
 type AuditActor = {account_name?: string; user_id?: number};
@@ -509,12 +510,14 @@ export default function HomePage() {
   }
 
   const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [notificationFilter, setNotificationFilter] = useState<"all" | NotificationKind>("all");
+  const [notificationFilter, setNotificationFilter] = useState<"all" | NotificationKind | "approvals">("all");
   const [openActivity, setOpenActivity] = useState<string | null>(null);
   const [companies,setCompanies] = useState<LiveCompany[]>([]);
   const [companyId,setCompanyId] = useState<number|null>(null);
   const currentCompanyRef=useRef<number|null>(null);
   const [live,setLive] = useState<LiveResponse|null>(null);
+  const [approvalNotices,setApprovalNotices]=useState<ApprovalNotice[]>([]);
+  const [approvalError,setApprovalError]=useState("");
   const [error,setError] = useState("");
   const [refresh,setRefresh] = useState(0);
   const [loading,setLoading] = useState(true);
@@ -559,6 +562,16 @@ export default function HomePage() {
     const focus=()=>void load();window.addEventListener("focus",focus);
     return ()=>{controller.abort();window.clearInterval(interval);window.removeEventListener("focus",focus);};
   },[companyId,refresh,viewingHistory,historyPage]);
+  useEffect(()=>{
+    if(!companyId)return;
+    const controller=new AbortController();let pending=false;
+    async function load(){if(pending||controller.signal.aborted)return;pending=true;
+      try{const rows=await liveRequest<ApprovalNotice[]>(`/api/bmp-workflow/notifications?company_id=${companyId}`,"GET",undefined,controller.signal);if(!controller.signal.aborted&&currentCompanyRef.current===companyId){setApprovalNotices(rows);setApprovalError("");}}
+      catch(e){if(!controller.signal.aborted&&currentCompanyRef.current===companyId){setApprovalNotices([]);setApprovalError("BMP approvals unavailable. Refresh to retry.");}}
+      finally{pending=false;}}
+    void load();const interval=window.setInterval(()=>{if(document.visibilityState==="visible")void load()},60000);const focus=()=>void load();window.addEventListener("focus",focus);
+    return()=>{controller.abort();window.clearInterval(interval);window.removeEventListener("focus",focus)};
+  },[companyId,refresh]);
   function rememberCompany(id:number|null){
     const storage=window.localStorage;
     if(storage.getItem("ovicore_selected_company_id") !== (id ? String(id) : null)){
@@ -575,11 +588,13 @@ export default function HomePage() {
   function changeCompany(id:number|null){
     if(saving || (id!==null && !companies.some(c=>c.id===id)))return;
     currentCompanyRef.current=id;
-    setLive(null);setError("");setSignError("");setSuccess("");setSelected(null);setActual("");setComments("");setConfirmed(false);setReviewMode("complete");setHistoryPage(1);setCompanyId(id);setLoading(!!id);setNotificationFilter("all");setOpenActivity(null);rememberCompany(id);
+    setLive(null);setApprovalNotices([]);setApprovalError("");setError("");setSignError("");setSuccess("");setSelected(null);setActual("");setComments("");setConfirmed(false);setReviewMode("complete");setHistoryPage(1);setCompanyId(id);setLoading(!!id);setNotificationFilter("all");setOpenActivity(null);rememberCompany(id);
   }
   const notifications=[...(live?.items ?? [])].sort((a,b)=>Number(!!b.escalation_due)-Number(!!a.escalation_due)||Number(b.display_status==="overdue")-Number(a.display_status==="overdue")||Number(b.display_status==="due")-Number(a.display_status==="due")||Number(b.reminder_status!==undefined&&b.reminder_status!=="none")-Number(a.reminder_status!==undefined&&a.reminder_status!=="none")||a.due_date.localeCompare(b.due_date));
   const counts={escalation:notifications.filter(x=>x.escalation_due).length,overdue:notifications.filter(x=>x.display_status==="overdue").length,today:notifications.filter(x=>x.display_status==="due").length,upcoming:notifications.filter(x=>x.display_status==="upcoming").length,signoff:notifications.filter(x=>x.display_status!=="upcoming").length};
   const banner = notificationBannerStatus(live, error);
+  const visibleApprovals=notificationFilter==="all"||notificationFilter==="approvals"?approvalNotices:[];
+  const totalNotifications=notifications.length+approvalNotices.length;
   const matching=viewingHistory?(live?.history_page===historyPage?live.history??[]:[]):notifications.filter(x=>notificationFilter==="all" || (notificationFilter==="signoff" ? x.display_status!=="upcoming" : notificationFilter==="escalation" ? !!x.escalation_due : notificationKind(x)===notificationFilter));
 
   function review(item:LiveActivity, mode:ReviewMode="complete"){setOpenActivity(null);setReviewMode(mode);setSelected(item);setActual(item.display_status==="historical_unverified"?"":live?.today??"");setComments("");setConfirmed(false);setSignError("");setSuccess("");}
@@ -708,19 +723,20 @@ export default function HomePage() {
         <section className="home-notifications" aria-label="Live notifications and action centre">
           <button
             type="button"
-            className={`home-notification-banner home-notification-banner-${banner.tone}`}
+            className={`home-notification-banner home-notification-banner-${approvalNotices.length&&banner.tone==="clear"?"warning":banner.tone}`}
             aria-expanded={notificationsOpen}
             aria-controls="home-notification-details"
             onClick={() => setNotificationsOpen((open) => !open)}
           >
             <span className="home-notification-banner-bell"><Bell size={20} aria-hidden="true" /></span>
-            <span className="home-notification-banner-title">{live ? `${notifications.length} Active Notifications${live.issues.length ? " · Check required" : ""}` : loading ? "Loading notifications…" : error ? "Notifications unavailable" : companies.length ? "Select a company to view notifications" : "No accessible companies"}</span>
+            <span className="home-notification-banner-title">{live ? `${totalNotifications} Active Notifications${live.issues.length ? " · Check required" : ""}` : approvalNotices.length ? `${approvalNotices.length} BMP approvals · activities unavailable` : loading ? "Loading notifications…" : error ? "Notifications unavailable" : companies.length ? "Select a company to view notifications" : "No accessible companies"}</span>
             <span className="home-notification-banner-counts">
               <span>{live ? counts.overdue : "—"} Overdue</span>
               <span>{live ? banner.dueSoon : "—"} Due within 7 days</span>
               <span>{live ? counts.upcoming : "—"} Upcoming</span>
               <span>{live ? counts.signoff : "—"} Sign-offs</span>
               <span>{live ? counts.escalation : "—"} Escalation due</span>
+              {approvalNotices.length>0&&<span>{approvalNotices.length} BMP approvals</span>}
             </span>
             <span className="home-notification-banner-action">
               {notificationsOpen ? "Hide notifications" : "Show notifications"}
@@ -762,8 +778,9 @@ export default function HomePage() {
                 <div className="home-compact-register">
                   <div className="home-compact-filters" aria-label="Filter live notifications">
                     {([ {key:"all",label:"All"}, {key:"overdue",label:"Overdue"}, {key:"today",label:"Due / in progress"}, {key:"upcoming",label:"Upcoming"}, {key:"escalation",label:"Escalation due"}, {key:"history",label:"History / review"} ] as const).map(({key,label})=>(
-                      <button type="button" key={key} className={`home-compact-filter home-compact-${key}`} aria-pressed={notificationFilter===key} disabled={saving} onClick={()=>{setNotificationFilter(key);setOpenActivity(null);setHistoryPage(1);}}>{label} <strong>{live?(key==="all"?notifications.length:key==="history"?(live.historical_pending===undefined?"—":`${live.historical_pending} to review${live.historical_issues?.length?" · review required":""}`):counts[key]):"—"}</strong></button>
+                      <button type="button" key={key} className={`home-compact-filter home-compact-${key}`} aria-pressed={notificationFilter===key} disabled={saving} onClick={()=>{setNotificationFilter(key);setOpenActivity(null);setHistoryPage(1);}}>{label} <strong>{live?(key==="all"?totalNotifications:key==="history"?(live.historical_pending===undefined?"—":`${live.historical_pending} to review${live.historical_issues?.length?" · review required":""}`):counts[key]):"—"}</strong></button>
                     ))}
+                    {(approvalNotices.length>0||notificationFilter==="approvals")&&<button type="button" className="home-compact-filter" aria-pressed={notificationFilter==="approvals"} disabled={saving} onClick={()=>{setNotificationFilter("approvals");setOpenActivity(null);setSelected(null)}}>Approvals <strong>{approvalNotices.length}</strong></button>}
                     <button className="home-compact-refresh" type="button" aria-label="Refresh activities" title="Refresh activities" disabled={!companyId||saving||loading} onClick={()=>setRefresh(v=>v+1)}><RefreshCw size={15} aria-hidden="true"/></button>
                     <details className="home-compact-help"><summary aria-label="Notification information" title="Notification information"><Info size={15} aria-hidden="true"/></summary><p>Due within 7 days includes activities in progress and upcoming activities starting within the next seven days. Sign-offs are a subset of due and overdue tasks, not additional notifications. Counts may overlap. Activities refresh while this page is open. Escalation due means the configured threshold has been reached; recipient routing and external delivery are not enabled. History / review includes pre-activation unverified and resolved activities; these are excluded from active notification counts. Historical completions confirmed retrospectively are not counted in current operational completion KPIs.</p></details>
                   </div>
@@ -771,9 +788,11 @@ export default function HomePage() {
                   {viewingHistory&&live?.historical_issues?.map((issue,i)=><p key={i} className="home-live-error">{issue.flock_code}: {issue.message}</p>)}
                   {viewingHistory&&live&&live.history_total===undefined&&<p className="home-notification-disclaimer">History is not available from the current backend. Check the Sandbox API deployment.</p>}
                   {viewingHistory&&live&&live.history_total!==undefined&&<p className="home-notification-disclaimer">Historical review and audit history for active flocks only. Unverified does not mean overdue or completed. Older closed-flock history is retained in the flock register.</p>}
-                  {live && !matching.length && <p className="home-live-success">{viewingHistory&&loading?"Loading activity history…":"No activities in this view."}</p>}
-                  {matching.length>0 && <div className="home-compact-scroll" tabIndex={0} aria-label="Activity register">
+                  {approvalError&&<p className="home-live-error" role="alert">{approvalError}</p>}
+                  {live && !matching.length && !visibleApprovals.length && <p className="home-live-success">{viewingHistory&&loading?"Loading activity history…":"No activities in this view."}</p>}
+                  {(matching.length>0||visibleApprovals.length>0) && <div className="home-compact-scroll" tabIndex={0} aria-label="Activity register">
                     <table className="home-compact-table"><thead><tr><th scope="col">Activity</th><th scope="col">Farm / shed</th><th scope="col">Due date</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead><tbody>
+                    {visibleApprovals.map(item=><tr key={`approval:${item.company_id}:${item.version_id}`}><td><strong>{item.name} · V{item.version}</strong></td><td>{item.production_type} · BMP approval</td><td>—</td><td>{item.label}</td><td><a className="home-compact-filter" href={`/management/flocks/review?company_id=${item.company_id}&version_id=${item.version_id}`}>Review BMP</a></td></tr>)}
                     {matching.map(item=>{
                       const kind=notificationKind(item);
                       const rowKey=`${item.company_id}:${item.kind}:${item.flock_id}:${item.id}`;

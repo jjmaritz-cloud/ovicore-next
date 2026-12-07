@@ -1254,6 +1254,7 @@ class BMPVersion(Base):
     status = Column(String(16), nullable=False, default="Draft")
     tasks = Column(JSON, nullable=False)
     revision = Column(Integer, nullable=False, default=1)
+    created_by_user_id = Column(Integer, nullable=True)
     created_by = Column(String(255), nullable=False)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     approved_by = Column(String(255), nullable=True)

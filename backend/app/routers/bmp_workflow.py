@@ -1,0 +1,159 @@
+"""BMP version review rounds. All mutations serialized on the owning company row."""
+import os
+from datetime import datetime, timezone
+from copy import deepcopy
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import Column, Integer, String, JSON, ForeignKey, UniqueConstraint
+from sqlalchemy.orm import Session
+from typing import Literal
+from app import models
+from app.db import Base, get_db
+from app.routers.auth import get_current_user
+from app.routers.bmp_approval import MODULES, BMPApprovalPosition, eligible, snapshot
+
+router = APIRouter(prefix='/api/bmp-workflow', tags=['BMP approval workflow'])
+
+class ReviewRound(Base):
+    __tablename__ = 'bmp_review_rounds'
+    id = Column(Integer, primary_key=True)
+    company_id = Column(Integer, ForeignKey('companies.id'), nullable=False, index=True)
+    version_id = Column(Integer, ForeignKey('bmp_versions.id'), nullable=False, index=True)
+    number = Column(Integer, nullable=False)
+    state = Column(JSON, nullable=False)
+    __table_args__ = (UniqueConstraint('version_id','number',name='uq_bmp_review_round'),)
+
+class Decision(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    revision: int = Field(ge=1, strict=True)
+    decision: Literal['approve','changes','reject','withdraw','release']
+    comment: str = Field(default='', max_length=4000)
+
+def fail(message, code=409):
+    raise HTTPException(code,message)
+
+def stamp():
+    return datetime.now(timezone.utc).isoformat()
+
+def company_for(db, actor, company_id, lock=False):
+    if not actor.active or not (actor.is_global_admin or actor.company_id == company_id):
+        fail('Company access denied',403)
+    q=db.query(models.Company).filter_by(id=company_id,active=True)
+    company=(q.with_for_update() if lock else q).first()
+    if not company: fail('Company not found',404)
+    return company
+
+def version_for(db, company, version_id, lock=False):
+    q=db.query(models.BMPVersion).filter_by(id=version_id,company_id=company.id)
+    row=(q.with_for_update() if lock else q).first()
+    if not row or not getattr(company,MODULES.get(row.production_type,'invalid'),False):
+        fail('BMP version not found',404)
+    return row
+
+def latest(db,row):
+    return db.query(ReviewRound).filter_by(company_id=row.company_id,version_id=row.id).order_by(ReviewRound.number.desc()).first()
+
+def content(row):
+    return dict(name=row.name, production_type=row.production_type, version=row.version, tasks=deepcopy(row.tasks), effective_date=row.effective_date.isoformat() if row.effective_date else None, change_summary=row.change_summary)
+
+def current_level(state):
+    return min((p['level'] for p in state['positions'] if p['decision'] is None),default=None)
+
+def available(db,row,p):
+    user=db.get(models.AppUser,p['user_id'])
+    position=db.query(BMPApprovalPosition).filter_by(id=p['id'],company_id=row.company_id,production_type=row.production_type).first()
+    return eligible(user,row.company_id) and bool(position and position.user_id==p['user_id'])
+
+def pending(db,row,state,actor):
+    level=current_level(state)
+    return row.status=='In approval' and actor.id!=state['creator_id'] and any(p['user_id']==actor.id and p['level']==level and p['decision'] is None and available(db,row,p) for p in state['positions'])
+
+def submit(db,row,actor,company):
+    if row.status!='Draft': fail('Only a saved draft can be submitted')
+    if row.created_by_user_id!=actor.id: fail('Only the identified creator can submit. Legacy drafts must be recreated by an identified creator.',403)
+    if not row.tasks or any(not t.get('instructions','').strip() or not t.get('requires_signoff',True) for t in row.tasks): fail('Every activity requires instructions and sign-off',422)
+    if not row.effective_date or not (row.change_summary or '').strip(): fail('Effective date and change summary required',422)
+    path=next((p for p in snapshot(db,company) if p['production_type']==row.production_type),None)
+    if not path or not path['valid']: fail('Approval path incomplete. Ask a company administrator to configure it.')
+    if any(p['user_id']==actor.id for p in path['positions']): fail('Creator cannot be a mandatory approver. Ask another authorised user to create the BMP.')
+    previous=latest(db,row)
+    state=dict(creator_id=actor.id,creator_name=actor.full_name,submitted_at=stamp(),content=content(row),outcome='pending',positions=[{**p,'decision':None,'comment':'','decided_at':None} for p in path['positions']],events=[])
+    db.add(ReviewRound(company_id=row.company_id,version_id=row.id,number=1 if not previous else previous.number+1,state=state))
+    row.status='In approval';row.revision+=1
+
+def allowed_read(actor,row,state):
+    return bool(actor.is_global_admin or (actor.is_company_admin and actor.company_id==row.company_id) or actor.id==state['creator_id'] or any(p['user_id']==actor.id for p in state['positions']))
+
+def review_payload(db,row,round_,actor):
+    state=deepcopy(round_.state)
+    for p in state['positions']:
+        p['available']=available(db,row,p)
+    rounds=[r for r in db.query(ReviewRound).filter_by(company_id=row.company_id,version_id=row.id).order_by(ReviewRound.number.desc()).all() if allowed_read(actor,row,r.state)]
+    is_current=latest(db,row).number==round_.number
+    return dict(version_id=row.id,company_id=row.company_id,revision=row.revision,status=row.status if is_current else 'Historical review',round=round_.number,rounds=[dict(number=r.number,outcome=r.state['outcome']) for r in rounds],**state,can_open_studio=bool(actor.is_global_admin or (actor.is_company_admin and actor.company_id==row.company_id)),can_decide=is_current and pending(db,row,state,actor),can_withdraw=is_current and actor.id==state['creator_id'] and row.status in ('In approval','Review approved'),can_release=is_current and actor.id==state['creator_id'] and row.status=='Review approved' and (actor.is_global_admin or actor.is_company_admin))
+
+@router.get('/versions/{version_id}')
+def review(version_id:int,company_id:int,current_user:models.AppUser=Depends(get_current_user),db:Session=Depends(get_db),round_number:int|None=None):
+    company=company_for(db,current_user,company_id)
+    row=version_for(db,company,version_id)
+    r=latest(db,row) if round_number is None else db.query(ReviewRound).filter_by(company_id=row.company_id,version_id=row.id,number=round_number).first()
+    if not r or not allowed_read(current_user,row,r.state): fail('Review not found',404)
+    return review_payload(db,row,r,current_user)
+
+@router.post('/versions/{version_id}/decision')
+def decide(version_id:int,company_id:int,payload:Decision,current_user:models.AppUser=Depends(get_current_user),db:Session=Depends(get_db)):
+    company=company_for(db,current_user,company_id,True)
+    row=version_for(db,company,version_id,True)
+    r=latest(db,row)
+    if not r or not allowed_read(current_user,row,r.state): fail('Review not found',404)
+    if row.revision!=payload.revision: fail('Version changed; reload first')
+    state=deepcopy(r.state); actor=current_user; action=payload.decision; comment=payload.comment.strip()
+    if action in ('approve','changes','reject'):
+        if not pending(db,row,state,actor): fail('Not your turn or approval position unavailable',403)
+        if action!='approve' and not comment: fail('A reason is required',422)
+        if content(row)!=state['content']: fail('Submitted content changed; withdraw and resubmit')
+        p=next(p for p in state['positions'] if p['user_id']==actor.id and p['decision'] is None)
+        p.update(decision=action,comment=comment,decided_at=stamp(),decided_by=actor.full_name)
+        if action=='changes': row.status='Draft';state['outcome']='changes'
+        elif action=='reject': row.status='Rejected';state['outcome']='rejected'
+        elif current_level(state) is None: row.status='Review approved';state['outcome']='approved'
+    elif action=='withdraw':
+        if actor.id!=state['creator_id'] or row.status not in ('In approval','Review approved'): fail('Only the creator can withdraw an open round',403)
+        if not comment: fail('Withdrawal reason required',422)
+        row.status='Draft';state['outcome']='withdrawn'
+    elif action=='release':
+        if actor.id!=state['creator_id'] or not (actor.is_global_admin or actor.is_company_admin): fail('Only the authorised creator can release',403)
+        if row.status!='Review approved' or state['outcome']!='approved' or not state['positions'] or any(p['decision']!='approve' for p in state['positions']): fail('All mandatory approvals required')
+        if content(row)!=state['content']: fail('Submitted content changed; withdraw and resubmit')
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+        try: today=datetime.now(ZoneInfo(os.getenv('OVICORE_BMP_TIMEZONE','Australia/Sydney'))).date()
+        except ZoneInfoNotFoundError: fail('BMP timezone unavailable',503)
+        if not row.effective_date or row.effective_date>today: fail('Effective date has not arrived')
+        prior=db.query(models.BMPVersion).filter_by(company_id=company_id,family_key=row.family_key,status='Approved').all()
+        if any(p.version>=row.version for p in prior): fail('Newer version already released')
+        now=datetime.now(timezone.utc).replace(tzinfo=None)
+        for p in prior:
+            p.status='Superseded';p.superseded_at=now;p.superseded_by_id=row.id;p.revision+=1
+        row.status='Approved';row.approved_by=actor.full_name;row.approved_at=now;state['outcome']='released'
+    state['events'].append(dict(action=action,actor_id=actor.id,actor_name=actor.full_name,at=stamp(),comment=comment))
+    r.state=state;row.revision+=1;db.commit();db.refresh(row);db.refresh(r)
+    return review_payload(db,row,r,actor)
+
+@router.get('/notifications')
+def notifications(company_id:int,current_user:models.AppUser=Depends(get_current_user),db:Session=Depends(get_db)):
+    company=company_for(db,current_user,company_id)
+    actor=current_user; result=[]
+    for row in db.query(models.BMPVersion).filter(models.BMPVersion.company_id==company.id,models.BMPVersion.status.in_(['In approval','Review approved','Draft','Rejected'])).all():
+        if not getattr(company,MODULES.get(row.production_type,'invalid'),False): continue
+        r=latest(db,row)
+        if not r: continue
+        state=r.state; label=None
+        if pending(db,row,state,actor): label='Approval required'
+        elif actor.id==state['creator_id']:
+            if row.status=='Review approved': label='Fully approved — release required'
+            elif row.status=='Draft' and state['outcome']=='changes': label='Changes requested'
+            elif row.status=='Rejected' and not db.query(models.BMPVersion).filter(models.BMPVersion.company_id==company_id,models.BMPVersion.family_key==row.family_key,models.BMPVersion.version>row.version).first(): label='BMP rejected'
+            elif row.status=='In approval' and any(p['decision'] is None and not available(db,row,p) for p in state['positions']): label='Approval blocked — withdraw and resubmit'
+        if not label and row.status=='In approval' and (actor.is_global_admin or actor.is_company_admin) and any(p['decision'] is None and not available(db,row,p) for p in state['positions']): label='Approval blocked — contact creator'
+        if label: result.append(dict(version_id=row.id,company_id=company.id,name=row.name,version=row.version,production_type=row.production_type,label=label))
+    return result
