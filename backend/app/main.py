@@ -128,6 +128,8 @@ app.include_router(egg_storage.router)
 app.include_router(standards.router)
 from app.integrations.router import router as integrations_router
 app.include_router(integrations_router)
+from app.routers import bmp_approval
+app.include_router(bmp_approval.router)
 app.include_router(daily_data_import.router)
 app.include_router(flock_purge.router)
 app.include_router(company_deletion.router)
