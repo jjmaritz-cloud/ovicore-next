@@ -8,6 +8,9 @@ from app.models import Company, BroilerShed, BroilerFarm
 from app.routers.auth import get_current_user
 from .engine import MAX_BYTES, METRICS, read_rows, normalize_day, normalize_value
 from .models import ImportProfile, ImportBatch, Observation
+from .connections import APIConnection
+from typing import Literal
+from pydantic import ConfigDict
 
 router = APIRouter(prefix='/api/admin/integrations', tags=['Integrations'])
 
@@ -114,3 +117,37 @@ async def ingest(company_id:int,profile_id:int=Form(...),commit:bool=Form(False)
         db.rollback(); raise HTTPException(409,'Concurrent import conflict; preview again')
     result['committed']=True; result['batch_id']=batch.id
     return result
+
+
+class ConnectionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=120)
+    vendor: str = Field(min_length=1, max_length=120)
+    profile_id: int = Field(gt=0)
+    interval_minutes: Literal[15,30,60,360,1440] = 60
+
+
+def connection_view(c):
+    return {"id":c.id,"name":c.name,"vendor":c.vendor,"profile_id":c.profile_id,"interval_minutes":c.interval_minutes,"status":c.status}
+
+
+@router.get('/{company_id}/connections')
+def list_connections(company_id:int,user=Depends(get_current_user),db:Session=Depends(get_db)):
+    authorize(db,user,company_id)
+    return [connection_view(c) for c in db.query(APIConnection).filter_by(company_id=company_id).order_by(APIConnection.id).all()]
+
+
+@router.post('/{company_id}/connections',status_code=201)
+def create_connection(company_id:int,payload:ConnectionIn,user=Depends(get_current_user),db:Session=Depends(get_db)):
+    authorize(db,user,company_id)
+    if not payload.name.strip() or not payload.vendor.strip():
+        raise HTTPException(400,'Name and vendor are required')
+    if not db.query(ImportProfile).filter_by(company_id=company_id,id=payload.profile_id).first():
+        raise HTTPException(404,'Profile not found in selected company')
+    c=APIConnection(company_id=company_id,profile_id=payload.profile_id,name=payload.name.strip(),vendor=payload.vendor.strip(),interval_minutes=payload.interval_minutes,actor_id=user.id,status='draft')
+    db.add(c)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback(); raise HTTPException(409,'Connection name already exists or profile no longer available')
+    return connection_view(c)

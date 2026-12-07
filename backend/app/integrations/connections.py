@@ -1,0 +1,20 @@
+from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, ForeignKeyConstraint, UniqueConstraint, CheckConstraint, func
+from app.db import Base
+
+class APIConnection(Base):
+    __tablename__ = "integration_api_connections"
+    id = Column(Integer, primary_key=True)
+    company_id = Column(Integer, ForeignKey("companies.id"), nullable=False, index=True)
+    profile_id = Column(Integer, nullable=False)
+    name = Column(String(120), nullable=False)
+    vendor = Column(String(120), nullable=False)
+    interval_minutes = Column(Integer, nullable=False)
+    actor_id = Column(Integer, nullable=False)
+    created_at = Column(DateTime, server_default=func.now(), nullable=False)
+    status = Column(String(20), nullable=False, server_default="draft")
+    __table_args__ = (
+        ForeignKeyConstraint(["company_id", "profile_id"], ["integration_profiles.company_id", "integration_profiles.id"], name="fk_api_connection_tenant_profile"),
+        UniqueConstraint("company_id", "name", name="uq_api_connection_tenant_name"),
+        CheckConstraint("status = 'draft'", name="ck_api_connection_draft_only"),
+        CheckConstraint("interval_minutes IN (15,30,60,360,1440)", name="ck_api_connection_interval"),
+    )

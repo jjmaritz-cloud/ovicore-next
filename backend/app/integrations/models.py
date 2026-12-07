@@ -10,7 +10,7 @@ class ImportProfile(Base):
     config = Column(JSON, nullable=False)
     actor_id = Column(Integer, nullable=False)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
-    __table_args__ = (UniqueConstraint('company_id','name',name='uq_integration_profile_name'),)
+    __table_args__ = (UniqueConstraint('company_id','name',name='uq_integration_profile_name'), UniqueConstraint('company_id','id',name='uq_integration_profile_tenant_id'),)
 
 class ImportBatch(Base):
     __tablename__ = 'integration_batches'
