@@ -851,6 +851,7 @@ def update_demand_plan(
             detail="You do not have access to this company",
         )
 
+    plan = bmp_lock_lifecycle(db, current_user, plan, models.BroilerPlacementPlan)
     # Validate the standard demand-plan fields while retaining farm_id and
     # shed_id, which older BroilerDemandPlanPatch schemas may ignore.
     validated_payload = BroilerDemandPlanPatch.model_validate(payload)
@@ -902,6 +903,14 @@ def update_demand_plan(
             ),
         )
 
+    if plan.bmp_snapshot:
+        if target_farm.id != plan.farm_id or target_shed.id != plan.shed_id or ("placement_date" in data and data["placement_date"] != plan.placement_date):
+            raise HTTPException(409, "Assigned BMP flock location/date changes require administrator reconciliation")
+        next_status = (data.get("status", plan.status) or "").strip().lower()
+        if plan.bmp_activity_state and next_status in {"draft", "planned"}:
+            raise HTTPException(409, "Cannot return an activated BMP flock to planning")
+        if next_status in {"placed", "growing", "active", "harvesting"} and (not plan.hatch_date or plan.hatch_date > bmp_today() or not plan.placement_date or plan.placement_date > bmp_today()):
+            raise HTTPException(422, "Valid hatch and placement dates are required before BMP activation")
     plan.farm_id = target_farm.id
     plan.shed_id = target_shed.id
 
@@ -911,6 +920,7 @@ def update_demand_plan(
 
     plan.last_saved_by = current_user.full_name
     plan.last_saved_at = datetime.utcnow()
+    bmp_auto_sync(plan, current_user)
 
     db.commit()
     db.refresh(plan)
@@ -1137,6 +1147,7 @@ def validate_bmp_assignment(db, company_id, version_id, production_type="Broiler
 
 
 LAYER_BMP_TYPES = {
+    "broilers": (models.BroilerPlacementPlan, "Broilers", "broiler"),
     "rearing": (models.LayerRearingFlock, "Commercial Rearing", "layer_rearing"),
     "commercial": (models.CommercialLayerFlock, "Commercial Layers", "commercial_layers"),
 }
@@ -1148,6 +1159,8 @@ def set_layer_bmp(db, user, flock, production_type, version_id, expected_version
     previous_id = previous.get("id") if previous else None
     if previous_id != expected_version_id:
         raise HTTPException(409, "Flock BMP has changed; reload before assigning")
+    if production_type == "Broilers" and (not flock.hatch_date or not flock.placement_date or flock.hatch_date > flock.placement_date):
+        raise HTTPException(422, "A valid recorded hatch date and placement date are required for broiler BMP assignment")
     selected = validate_bmp_assignment(db, flock.company_id, version_id, production_type)["bmp_snapshot"]
     if previous:
         if selected["id"] == previous_id:
@@ -1170,13 +1183,13 @@ def set_layer_bmp(db, user, flock, production_type, version_id, expected_version
 def initial_layer_bmp(db, user, flock, production_type, version_id):
     if version_id is not None:
         company = bmp_company(db, user, flock.company_id, production_type)
-        farm_type = "layer_rearing" if production_type == "Commercial Rearing" else "commercial_layers"
+        farm_type = {"Broilers": "broiler", "Commercial Rearing": "layer_rearing", "Commercial Layers": "commercial_layers"}[production_type]
         farm = db.query(BroilerFarm).filter(BroilerFarm.id == flock.farm_id,
             BroilerFarm.company_id == company.id, BroilerFarm.active == True,
             BroilerFarm.farm_type == farm_type).first()
         if not farm or not access.user_has_farm_access(db, user, flock.farm_id):
             raise HTTPException(403, "Access to an active farm of this production type is required")
-        if (flock.status or "").strip().lower() in {"transferred", "depleted", "closed", "cancelled", "canceled"}:
+        if (flock.status or "").strip().lower() in {"transferred", "depleted", "closed", "cancelled", "canceled", "processed", "completed"}:
             raise HTTPException(409, "Completed or cancelled flocks cannot be assigned")
         db.query(Company).filter(Company.id == company.id).with_for_update().one()
         set_layer_bmp(db, user, flock, production_type, version_id, None, "Assigned at flock creation")
@@ -1207,6 +1220,8 @@ def layer_bmp_target(db, user, company_id, kind, flock_id, lock=False, admin_onl
         BroilerFarm.farm_type == farm_type).first()
     if not farm:
         raise HTTPException(422, "Flock is not on an active farm of the selected production type")
+    if kind == "broilers" and not db.query(models.BroilerShed).filter(models.BroilerShed.id == flock.shed_id, models.BroilerShed.company_id == company_id, models.BroilerShed.farm_id == flock.farm_id, models.BroilerShed.active == True, models.BroilerShed.shed_type == "Broiler").first():
+        raise HTTPException(422, "Broiler shed unavailable")
     return flock, production_type
 
 
@@ -1226,14 +1241,14 @@ def layer_bmp_options(kind: str, flock_id: int, company_id: int,
                and (not current or (row.family_key == current.get("family_key") and row.version > current["version"])
                     or (not flock.bmp_activity_state and row.family_key != current.get("family_key")))]
     return {"current": current, "history": flock.bmp_assignment_history or [], "options": options,
-            "can_manage": True, "locked": (flock.status or "").strip().lower() in {"transferred", "depleted", "closed", "cancelled", "canceled"}}
+            "can_manage": True, "locked": (flock.status or "").strip().lower() in {"transferred", "depleted", "closed", "cancelled", "canceled", "processed", "completed"}}
 
 
 @app.post("/api/bmp/layer-flocks/{kind}/{flock_id}")
 def layer_bmp_assign(kind: str, flock_id: int, company_id: int, payload: schemas.LayerBMPAssignmentIn,
         current_user: models.AppUser = Depends(get_current_user), db: Session = Depends(get_db)):
     flock, production_type = layer_bmp_target(db, current_user, company_id, kind, flock_id, lock=True)
-    if (flock.status or "").strip().lower() in {"transferred", "depleted", "closed", "cancelled", "canceled"}:
+    if (flock.status or "").strip().lower() in {"transferred", "depleted", "closed", "cancelled", "canceled", "processed", "completed"}:
         raise HTTPException(409, "Completed or cancelled flocks cannot be reassigned")
     set_layer_bmp(db, current_user, flock, production_type, payload.version_id,
                   payload.expected_version_id, payload.reason)
@@ -1254,7 +1269,7 @@ def bmp_lock_lifecycle(db, user, flock, model):
 
 
 def bmp_operational_open(flock):
-    return (flock.status or "").strip().lower() in {"placed", "growing", "transfer due", "housed", "active", "depletion due"}
+    return (flock.status or "").strip().lower() in {"placed", "growing", "transfer due", "housed", "active", "depletion due", "harvesting"}
 
 
 def bmp_actor(user):
@@ -1267,6 +1282,8 @@ def bmp_auto_sync(flock, user):
         return False
     today = bmp_today()
     if not flock.hatch_date or flock.hatch_date > today:
+        return False
+    if isinstance(flock, models.BroilerPlacementPlan) and (not flock.placement_date or flock.placement_date > today or flock.hatch_date > flock.placement_date):
         return False
     state = flock.bmp_activity_state or {}
     actor = {"account_name": "OviCore automatic scheduling", "triggered_by_user_id": user.id}
@@ -1467,6 +1484,8 @@ def bmp_action_centre(company_id: int,
         flocks = db.query(model).filter(model.company_id == company_id,
             model.farm_id.in_(list(allowed))).order_by(model.id).with_for_update(of=model).all()
         for flock in flocks:
+            if kind == "broilers" and not db.query(models.BroilerShed).filter(models.BroilerShed.id == flock.shed_id, models.BroilerShed.company_id == company_id, models.BroilerShed.farm_id == flock.farm_id, models.BroilerShed.active == True, models.BroilerShed.shed_type == "Broiler").first():
+                continue
             if not bmp_operational_open(flock):
                 continue
             if scope in ("rearing", "commercial"):
@@ -1696,6 +1715,9 @@ def get_broiler_flock_profile(plan_id: int, company_id: int, current_user: model
 def create_scheduled_broiler_flock(payload: ScheduledBroilerFlockCreate,
     current_user: models.AppUser = Depends(get_current_user), db: Session = Depends(get_db)):
     company = require_broiler_flock_creator(db, current_user, payload.company_id)
+    db.query(Company).filter(Company.id == company.id).with_for_update().one()
+    if payload.profile.bmp_version_id and not payload.profile.hatch_date:
+        raise HTTPException(422, "Enter the hatch date when assigning a BMP")
     # Lock the physical shed during validation and insertion (PostgreSQL).
     shed = broiler_creation_sheds(db, company.id).filter(
         BroilerShed.id == payload.shed_id, BroilerShed.farm_id == payload.farm_id
@@ -1806,7 +1828,10 @@ def create_demand_plan(
         details = payload.profile.model_dump(mode="json", exclude_none=True)
         details.update(validate_flock_contacts(db, farm.company_id, payload.profile))
         details.update(validate_broiler_programmes(db, farm.company_id, payload.profile))
-        details.update(validate_bmp_assignment(db, farm.company_id, payload.profile.bmp_version_id))
+        plan.hatch_date = payload.profile.hatch_date
+        if payload.profile.bmp_version_id:
+            initial_layer_bmp(db, current_user, plan, "Broilers", payload.profile.bmp_version_id)
+            details.update({"bmp_snapshot": plan.bmp_snapshot, "bmp_name_at_creation": f"{plan.bmp_snapshot['name']} · v{plan.bmp_snapshot['version']}"})
         if payload.profile.feed_mill_id:
             mill = db.query(FeedMill).filter(FeedMill.id == payload.profile.feed_mill_id,
                 FeedMill.company_id == farm.company_id, FeedMill.status == "Active").first()
@@ -1869,6 +1894,11 @@ def delete_demand_plan(
         plan.farm_id,
     )
 
+    if not current_user.is_global_admin and plan.company_id != current_user.company_id:
+        raise HTTPException(403, "Company access required")
+    plan = bmp_lock_lifecycle(db, current_user, plan, models.BroilerPlacementPlan)
+    if plan.bmp_snapshot or plan.bmp_activity_state:
+        raise HTTPException(409, "Close this flock to preserve BMP assignment and audit history")
     linked_entries = (
         db.query(BroilerDailyPerformance)
         .filter(
@@ -4973,6 +5003,9 @@ async def import_master_data(
                 db.add(existing)
                 db.flush()
             elif allow_updates:
+                existing = bmp_lock_lifecycle(db, current_user, existing, models.BroilerPlacementPlan)
+                if existing.bmp_snapshot or existing.bmp_activity_state:
+                    raise HTTPException(409, "Master import cannot amend a BMP-assigned broiler flock; review it separately")
                 existing.farm_id = farm.id
                 existing.shed_id = shed.id
                 existing.placement_date = item["placement_date"]

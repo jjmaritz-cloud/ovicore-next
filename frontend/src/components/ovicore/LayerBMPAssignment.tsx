@@ -80,7 +80,7 @@ function OperationalActivities({ endpoint }: { endpoint: string }) {
 }
 
 export default function LayerBMPAssignment({ kind, companyId, flockId, flockCode, onClose, onSaved }: {
-  kind: "commercial" | "rearing"; companyId: number; flockId: number; flockCode: string; onClose: () => void; onSaved: () => Promise<void>;
+  kind: "commercial" | "rearing" | "broilers"; companyId: number; flockId: number; flockCode: string; onClose: () => void; onSaved: () => Promise<void>;
 }) {
   const endpoint = `/api/bmp/layer-flocks/${kind}/${flockId}?company_id=${companyId}`;
   const [data, setData] = useState<Assignment | null>(null);
@@ -115,7 +115,7 @@ export default function LayerBMPAssignment({ kind, companyId, flockId, flockCode
     finally { setBusy(false); }
   }
   return <dialog ref={dialog} className={styles.drawer} aria-labelledby="bmp-assignment-title" onCancel={e => { e.preventDefault(); if (!busy) onClose(); }}>
-    <header className={styles.header}><div><span className={styles.eyebrow}>OVICORE · FLOCK MANAGEMENT</span><h2 id="bmp-assignment-title">BMP assignment</h2><p>{flockCode} · {kind === "rearing" ? "Commercial Rearing" : "Commercial Layers"}</p></div><button type="button" className={styles.close} onClick={onClose} disabled={busy} aria-label="Close assignment">×</button></header>
+    <header className={styles.header}><div><span className={styles.eyebrow}>OVICORE · FLOCK MANAGEMENT</span><h2 id="bmp-assignment-title">BMP assignment</h2><p>{flockCode} · {kind === "broilers" ? "Broiler Production" : kind === "rearing" ? "Commercial Rearing" : "Commercial Layers"}</p></div><button type="button" className={styles.close} onClick={onClose} disabled={busy} aria-label="Close assignment">×</button></header>
     <main className={styles.body}>
       {error && <p role="alert" className={styles.error}>{error}</p>}
       {!data && !error && <p className={styles.notice}>Loading approved programmes…</p>}

@@ -1,6 +1,7 @@
 "use client";
 
 import OviCoreFlockForm, { OviCoreFlockProfile } from "@/components/flocks/OviCoreFlockForm";
+import LayerBMPAssignment from "@/components/ovicore/LayerBMPAssignment";
 import OviCoreMasterPage from "@/components/ovicore/OviCoreMasterPage";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -217,6 +218,7 @@ export default function BroilerCycleRegisterPage() {
   };
   const [newFlockOpen,setNewFlockOpen] = useState(false);
   const [profilePlanId,setProfilePlanId] = useState<number|null>(null);
+  const [bmpTarget,setBmpTarget] = useState<{companyId:number;id:number;code:string}|null>(null);
   const [selectedCycleId, setSelectedCycleId] = useState<number | null>(null);
 
   const dirtyRowIds = useRef<Set<number>>(new Set());
@@ -647,6 +649,7 @@ export default function BroilerCycleRegisterPage() {
             <div className="grid-buttons">
               <button type="button" className="primary" disabled={!activeCompanyId || saving || loading} onClick={()=>{if(dirtyRowIds.current.size){alert("Save existing changes before creating a flock.");return;}setNewFlockOpen(true);}}>+ New flock</button>
               <button type="button" disabled={!activeCompanyId || loading || saving || selectedCycleId === null} onClick={()=>{const row=gridRef.current?.api.getSelectedRows()[0];if(row && row.id === selectedCycleId)setProfilePlanId(row.id);}}>Flock details</button>
+              <button type="button" disabled={!activeCompanyId || loading || saving || selectedCycleId === null} onClick={()=>{if(dirtyRowIds.current.size){alert("Save existing changes before opening BMP.");return;}const row=gridRef.current?.api.getSelectedRows()[0];if(activeCompanyId && row && row.id===selectedCycleId)setBmpTarget({companyId:activeCompanyId,id:row.id,code:row.cycleCode||`Broiler #${row.id}`});}}>BMP</button>
               <button type="button" onClick={deleteSelectedCycle} disabled={saving}>
                 Delete selected cycle
               </button>
@@ -747,6 +750,7 @@ export default function BroilerCycleRegisterPage() {
           `}</style>
         </section>
       {profilePlanId!==null && activeCompanyId && <OviCoreFlockProfile companyId={activeCompanyId} planId={profilePlanId} summary={(()=>{const row=rows.find(r=>r.id===profilePlanId);return row?{"Farm":row.farmName,"Shed":row.shedName,"Cycle code":row.cycleCode,"Placement date":row.placementDate,"Processing date":row.processingDate,"Planned birds":row.plannedBirds,"Required chicks":row.requiredChicks,"Target density (kg/m²)":row.targetDensityKgM2,"Target liveweight (kg)":row.targetLwKg,"Grow-out days":row.growoutDays,"Chick allowance (%)":row.chickAllowancePct,"Shed floor area (m²)":row.floorAreaM2,"Calculated capacity":row.calculatedCapacity,"Planned density (kg/m²)":row.plannedKgM2,"Status":row.status,"Notes":row.notes}:undefined})()} onClose={()=>setProfilePlanId(null)}/>}
+      {bmpTarget && bmpTarget.companyId===activeCompanyId && <LayerBMPAssignment key={`${bmpTarget.companyId}:${bmpTarget.id}`} kind="broilers" companyId={bmpTarget.companyId} flockId={bmpTarget.id} flockCode={bmpTarget.code} onClose={()=>setBmpTarget(null)} onSaved={fetchRows}/>}
       {newFlockOpen && activeCompanyId && <OviCoreFlockForm companyId={activeCompanyId} onClose={()=>setNewFlockOpen(false)} onCreated={fetchRows}/> }
     </OviCoreMasterPage>
   );

@@ -370,6 +370,15 @@ class BroilerPlacementPlan(Base):
     shed_id = Column(Integer, ForeignKey("broiler_sheds.id"), nullable=False)
 
     cycle_code = Column(Text)
+    hatch_date = Column(Date, nullable=True)
+    bmp_snapshot = Column(JSON, nullable=True)
+    bmp_assignment_history = Column(JSON, nullable=True)
+    bmp_activity_state = Column(JSON, nullable=True)
+
+    @property
+    def flock_code(self):
+        return self.cycle_code or f"Broiler #{self.id}"
+
     placement_date = Column(Date)
     planned_birds = Column(Integer)
     target_density_kg_m2 = Column(Numeric(6, 2))
