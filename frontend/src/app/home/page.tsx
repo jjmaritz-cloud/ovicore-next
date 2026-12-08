@@ -520,6 +520,7 @@ export default function HomePage() {
   const [approvalNotices,setApprovalNotices]=useState<ApprovalNotice[]>([]);
   const [approvalError,setApprovalError]=useState("");
   const [approvalEligible,setApprovalEligible]=useState(false);
+  const [studioCompanies,setStudioCompanies]=useState<number[]>([]);
   const [error,setError] = useState("");
   const [refresh,setRefresh] = useState(0);
   const [loading,setLoading] = useState(true);
@@ -533,6 +534,7 @@ export default function HomePage() {
   const [saving,setSaving] = useState(false);
   const [signError,setSignError] = useState("");
   const [success,setSuccess] = useState("");
+  useEffect(()=>{const controller=new AbortController();liveRequest<{id:number}[]>("/api/bmp/companies","GET",undefined,controller.signal).then(rows=>{if(!controller.signal.aborted)setStudioCompanies(rows.map(r=>r.id))}).catch(()=>{if(!controller.signal.aborted)setStudioCompanies([])});return()=>controller.abort()},[companyId,refresh]);
   useEffect(()=>{if(selected)document.getElementById("home-live-signoff")?.scrollIntoView({behavior:"smooth",block:"nearest"});},[selected]);
   useEffect(()=>{
     const controller = new AbortController();
@@ -628,6 +630,7 @@ export default function HomePage() {
   const filteredModules = useMemo(
     () =>
       modules.filter((module) => {
+        if(module.href==="/management/flocks"&&!(companyId?studioCompanies.includes(companyId):studioCompanies.length>0))return false;
         const matchesFilter =
           activeFilter === "All" ||
           (activeFilter === "Frequently Used"
@@ -651,7 +654,7 @@ export default function HomePage() {
             searchText.includes(normalisedQuery))
         );
       }),
-    [activeFilter, normalisedQuery],
+    [activeFilter, normalisedQuery, studioCompanies, companyId],
   );
 
   return (

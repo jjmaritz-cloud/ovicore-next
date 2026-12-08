@@ -10,11 +10,11 @@ async function request(url:string, method="GET", body?:unknown):Promise<Path[]> 
  if(!response.ok)throw new Error(typeof data?.detail==="string"?data.detail:`Request failed (${response.status})`);
  return data as Path[];
 }
-export default function BMPApprovalPath({companyId,user,users,preferredModule}:{companyId:number;user?:User;users?:User[];preferredModule?:string}) {
+export default function BMPApprovalPath({companyId,user,users,preferredModule,allowedModules}:{companyId:number;user?:User;users?:User[];preferredModule?:string;allowedModules?:string[]}) {
  const [paths,setPaths]=useState<Path[]>([]),[module,setModule]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(true),[loaded,setLoaded]=useState(false),[refresh,setRefresh]=useState(0);
  const [enabled,setEnabled]=useState(false),[level,setLevel]=useState(1),[replacement,setReplacement]=useState<number|null>(null),[candidate,setCandidate]=useState(""),[reason,setReason]=useState("");
  const base=`/api/bmp-approval`; const query=`?company_id=${companyId}`;
- useEffect(()=>{let live=true;setBusy(true);setLoaded(false);setPaths([]);setError("");request(`${base}/paths${query}`).then(p=>{if(live){setPaths(p);setModule(old=>p.some(x=>x.production_type===old)?old:p[0]?.production_type??"");setLoaded(true);}}).catch(e=>{if(live)setError(e.message)}).finally(()=>{if(live)setBusy(false)});return()=>{live=false}},[companyId,refresh]);
+ useEffect(()=>{let live=true;setBusy(true);setLoaded(false);setPaths([]);setError("");request(`${base}/paths${query}`).then(p=>{if(live){p=allowedModules?p.filter(x=>allowedModules.includes(x.production_type)):p;setPaths(p);setModule(old=>p.some(x=>x.production_type===old)?old:p[0]?.production_type??"");setLoaded(true);}}).catch(e=>{if(live)setError(e.message)}).finally(()=>{if(live)setBusy(false)});return()=>{live=false}},[companyId,refresh]);
  useEffect(()=>{if(preferredModule&&paths.some(p=>p.production_type===preferredModule))setModule(preferredModule)},[preferredModule,paths]);
  const path=paths.find(p=>p.production_type===module);const position=path?.positions.find(p=>p.user_id===user?.id&&user?.id!=null);
  useEffect(()=>{setEnabled(!!position);setLevel(position?.level??1);setReplacement(null);setCandidate("");setReason("")},[module,user?.id,position?.id,position?.level]);

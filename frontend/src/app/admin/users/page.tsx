@@ -16,6 +16,7 @@ ModuleRegistry.registerModules([AllCommunityModule]);
 import "ag-grid-community/styles/ag-grid.css";
 import "ag-grid-community/styles/ag-theme-quartz.css";
 
+import BMPUserPermissions from "@/components/ovicore/BMPUserPermissions";
 import BMPApprovalPath from "@/components/ovicore/BMPApprovalPath";
 import OviCoreActionBar from "@/components/ovicore/OviCoreActionBar";
 import OviCoreKpiStrip from "@/components/ovicore/OviCoreKpiStrip";
@@ -1221,6 +1222,7 @@ export default function AdminUsersPage() {
         </div>
       </OviCoreTableCard>
 
+      {selectedUser?.company_id && !selectedUser.is_global_admin && selectedUser.id > 0 && <BMPUserPermissions key={`permissions:${selectedUser.company_id}:${selectedUser.id}`} companyId={selectedUser.company_id} userId={selectedUser.id} userName={selectedUser.full_name}/>}
       {selectedUser?.company_id && !selectedUser.is_global_admin && selectedUser.id > 0 ? <BMPApprovalPath key={`${selectedUser.company_id}:${selectedUser.id}`} companyId={selectedUser.company_id} user={selectedUser} users={rows.filter(u=>u.company_id===selectedUser.company_id)} /> : typeof companyFilterId === "number" ? <BMPApprovalPath key={companyFilterId} companyId={companyFilterId} users={rows.filter(u=>u.company_id===companyFilterId)} /> : null}
       <div style={{ marginTop: 12 }}>
         <OviCoreTableCard

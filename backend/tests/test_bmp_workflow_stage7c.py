@@ -8,7 +8,7 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session
 from app.db import Base
 from app import models, schemas
-from app.routers import bmp_approval as a, bmp_workflow as w
+from app.routers import bmp_approval as a, bmp_workflow as w, bmp_permissions as p
 from test_bmp_action_centre_stage4 import extract
 
 class WorkflowTest(unittest.TestCase):
@@ -23,13 +23,18 @@ class WorkflowTest(unittest.TestCase):
         for i,c,admin,glob in [(1,1,True,False),(2,1,False,False),(3,1,True,False),(4,2,True,False),(5,1,False,False),(6,1,True,False),(7,None,True,True)]:
             self.db.add(models.AppUser(id=i,company_id=c,full_name=f'User {i}',email=f'u{i}@test.invalid',active=True,is_global_admin=glob,is_company_admin=admin))
         self.db.commit()
+        # Reproduce the LR2 migration grants for existing active Company Admins.
+        for i in (1,3,4,6):
+            for kind in ("Broilers","Commercial Rearing","Commercial Layers"):
+                self.db.add(p.BMPPermission(company_id=self.user(i).company_id,user_id=i,production_type=kind,view_released=True,view_drafts=True,create_amend=True))
+        self.db.commit()
         self.author=self.user(1)
         self.task=dict(title='Starter',category='nutrition',age_day=0,instructions='Confirm the approved ration',responsible='Farm Manager',requires_signoff=True)
         self.old=models.BMPVersion(company_id=1,family_key='family',version=1,production_type='Broilers',name='Test',tasks=[self.task],status='Approved',revision=1,created_by='Legacy')
         self.row=models.BMPVersion(company_id=1,family_key='family',version=2,production_type='Broilers',name='Test',tasks=[self.task],status='Draft',revision=1,created_by='User 1',created_by_user_id=1,effective_date=date(2020,1,1),change_summary='Test change')
         self.db.add_all([self.old,self.row]);self.db.commit()
-        self.api=dict(models=models,schemas=schemas,Company=models.Company,Session=Session,HTTPException=HTTPException,Depends=Depends,get_current_user=lambda:None,get_db=lambda:None,datetime=datetime,BMP_MODULES=a.MODULES,bmp_workflow=w)
-        extract(Path(__file__).resolve().parents[1]/'app/main.py',['bmp_company','bmp_types','bmp_out','bmp_create','bmp_locked','bmp_update','bmp_action'],self.api)
+        self.api=dict(models=models,schemas=schemas,Company=models.Company,Session=Session,HTTPException=HTTPException,Depends=Depends,get_current_user=lambda:None,get_db=lambda:None,datetime=datetime,bmp_today=lambda:date.today(),BMP_MODULES=a.MODULES,bmp_workflow=w)
+        extract(Path(__file__).resolve().parents[1]/'app/main.py',['bmp_company','bmp_types','bmp_out','bmp_companies','bmp_versions','bmp_assignment_options','bmp_create','bmp_locked','bmp_update','bmp_action'],self.api)
     def tearDown(self): self.db.close();self.engine.dispose()
     def user(self,i):return self.db.get(models.AppUser,i)
     def configure(self,ids=((2,2),(3,3))):

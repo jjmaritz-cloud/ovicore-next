@@ -85,7 +85,15 @@ def record(p, actor, action, reason=""):
 
 @router.get("/paths")
 def paths(company_id: int, current_user: models.AppUser = Depends(get_current_user), db: Session = Depends(get_db)):
-    return snapshot(db, company_scope(db, current_user, company_id))
+    # Administrators configure paths; other users can see only their granted Studio modules.
+    from app.routers import bmp_permissions as permissions
+    company=permissions.scope(db,current_user,company_id)
+    if not company: raise HTTPException(403,'Company access denied')
+    if current_user.is_global_admin or current_user.is_company_admin:
+        return snapshot(db,company)
+    allowed=[t for t in permissions.studio_types(db,current_user,company) if any(permissions.rights(db,current_user,company_id,t)[k] for k in ('view_drafts','create_amend'))]
+    if not allowed: raise HTTPException(403,"BMP approval path access required")
+    return [p for p in snapshot(db,company) if p['production_type'] in allowed]
 
 
 @router.put("/users/{user_id}")

@@ -512,6 +512,11 @@ def update_user(
         data["company_id"] = current_user.company_id
         data["is_global_admin"] = False
 
+    # LR2: revoke programme grants when tenant identity or Global Admin status changes.
+    # Same transaction as the identity change; ordinary profile edits leave grants alone.
+    from app.routers.bmp_permissions import revoke_for_identity_change
+    revoke_for_identity_change(db,target_user,current_user,data.get("company_id",target_user.company_id),data.get("is_global_admin",target_user.is_global_admin))
+
     if temporary_password:
         try:
             target_user.password_hash = hash_password(

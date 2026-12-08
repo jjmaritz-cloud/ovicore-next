@@ -132,6 +132,7 @@ from app.routers import bmp_approval
 app.include_router(bmp_approval.router)
 from app.routers import bmp_workflow
 app.include_router(bmp_workflow.router)
+app.include_router(bmp_workflow.permissions.router)
 app.include_router(daily_data_import.router)
 app.include_router(flock_purge.router)
 app.include_router(company_deletion.router)
@@ -1035,34 +1036,52 @@ def bmp_out(row, db=None, actor=None):
     if db is not None:
         result["has_review"] = bmp_workflow.latest(db, row) is not None
         if actor is not None:
-            result["can_edit_draft"] = bmp_workflow.can_edit_draft(row, actor)
+            result["can_edit_draft"] = bmp_workflow.can_edit_draft(db, row, actor)
             blocker = bmp_workflow.archive_blocker(db, row, actor) if row.status in ("Draft", "Approved") else None
             result["can_archive"] = row.status in ("Draft", "Approved") and blocker is None
+            result["can_revise"] = row.status in ("Approved", "Archived", "Rejected") and bmp_workflow.permissions.can_create(db, actor, row)
+            review = bmp_workflow.latest(db,row)
+            result["has_review"] = bool(review and bmp_workflow.allowed_read(db,actor,row,review.state))
+            result["history_restricted"] = bool(review and not result["has_review"])
             result["archive_blocked_reason"] = blocker[1] if blocker else None
     return result
 
 
 @app.get("/api/bmp/companies")
 def bmp_companies(current_user: models.AppUser = Depends(get_current_user), db: Session = Depends(get_db)):
-    if not (current_user.is_global_admin or current_user.is_company_admin):
-        raise HTTPException(403, "Administrator access required")
     query = db.query(Company).filter(Company.active == True)
     if not current_user.is_global_admin:
         query = query.filter(Company.id == current_user.company_id)
-    return [{"id": c.id, "name": c.company_name, "types": bmp_types(c)} for c in query.order_by(Company.company_name).all() if bmp_types(c)]
+    result=[]
+    for c in query.order_by(Company.company_name).all():
+        types=bmp_workflow.permissions.studio_types(db,current_user,c)
+        if types:
+            result.append({"id":c.id,"name":c.company_name,"types":types,"create_types":[t for t in types if bmp_workflow.permissions.rights(db,current_user,c.id,t)["create_amend"]],"path_types":[t for t in types if any(bmp_workflow.permissions.rights(db,current_user,c.id,t)[k] for k in ("create_amend","view_drafts"))]})
+    return result
 
 
 @app.get("/api/bmp/versions")
 def bmp_versions(company_id: int, current_user: models.AppUser = Depends(get_current_user), db: Session = Depends(get_db)):
-    company = bmp_company(db, current_user, company_id)
+    company = bmp_workflow.company_for(db,current_user,company_id)
+    types=bmp_workflow.permissions.studio_types(db,current_user,company)
+    if not types: raise HTTPException(403,"BMP Studio access required")
     return [bmp_out(row, db, current_user) for row in db.query(models.BMPVersion).filter(models.BMPVersion.company_id == company.id,
-        models.BMPVersion.production_type.in_(bmp_types(company))).order_by(models.BMPVersion.name, models.BMPVersion.version.desc()).all()]
+        models.BMPVersion.production_type.in_(types)).order_by(models.BMPVersion.name, models.BMPVersion.version.desc()).all() if bmp_workflow.permissions.can_view_version(db,current_user,row)]
+
+
+@app.get("/api/bmp/assignment-options")
+def bmp_assignment_options(company_id: int, production_type: str, current_user: models.AppUser = Depends(get_current_user), db: Session = Depends(get_db)):
+    # Existing operational assignment authority, not Studio access. Return only minimal effective released choices.
+    company=bmp_company(db,current_user,company_id,production_type)
+    return [{"id":r.id,"name":r.name,"version":r.version,"production_type":r.production_type,"status":r.status,"effective_date":r.effective_date} for r in db.query(models.BMPVersion).filter_by(company_id=company.id,production_type=production_type,status="Approved").order_by(models.BMPVersion.name).all() if not r.effective_date or r.effective_date<=bmp_today()]
 
 
 @app.post("/api/bmp/versions", status_code=201)
 def bmp_create(company_id: int, payload: schemas.BMPDraftIn, current_user: models.AppUser = Depends(get_current_user), db: Session = Depends(get_db)):
     import uuid
-    company = bmp_company(db, current_user, company_id, payload.production_type)
+    company = bmp_workflow.company_for(db,current_user,company_id,True)
+    if not bmp_workflow.permissions.rights(db,current_user,company_id,payload.production_type)["create_amend"]:
+        raise HTTPException(403,"BMP create/amend permission required")
     row = models.BMPVersion(company_id=company.id, family_key=str(uuid.uuid4()), version=1,
         production_type=payload.production_type, name=payload.name, tasks=[t.model_dump() for t in payload.tasks],
         status="Draft", revision=1, created_by=current_user.full_name, created_by_user_id=current_user.id,
@@ -1072,13 +1091,14 @@ def bmp_create(company_id: int, payload: schemas.BMPDraftIn, current_user: model
 
 
 def bmp_locked(db, user, company_id, version_id):
-    company = bmp_company(db, user, company_id)
+    company = bmp_workflow.company_for(db,user,company_id,True)
     # Serialize version creation and status changes per company.
-    db.query(Company).filter(Company.id == company.id).with_for_update().one()
     row = db.query(models.BMPVersion).filter(models.BMPVersion.id == version_id,
         models.BMPVersion.company_id == company.id, models.BMPVersion.production_type.in_(bmp_types(company))).with_for_update().first()
-    if not row:
+    if not row or not bmp_workflow.permissions.can_view_version(db,user,row):
         raise HTTPException(404, "BMP version not found")
+    if not bmp_workflow.permissions.can_create(db,user,row):
+        raise HTTPException(403,"BMP create/amend permission required")
     return row
 
 
@@ -1087,7 +1107,7 @@ def bmp_update(version_id: int, company_id: int, payload: schemas.BMPDraftUpdate
     row = bmp_locked(db, current_user, company_id, version_id)
     if row.status != "Draft" or row.revision != payload.revision:
         raise HTTPException(409, "Draft changed or locked; reload before editing")
-    if not bmp_workflow.can_edit_draft(row, current_user):
+    if not bmp_workflow.can_edit_draft(db, row, current_user):
         raise HTTPException(403, "Only the identified creator may edit this draft. Recreate legacy drafts.")
     if row.production_type != payload.production_type:
         raise HTTPException(422, "Production type cannot change within a version family")
@@ -1102,7 +1122,7 @@ def bmp_action(version_id: int, action: str, company_id: int, revision: int, cur
     if row.revision != revision:
         raise HTTPException(409, "Version changed; reload first")
     if action == "submit":
-        company = bmp_company(db, current_user, company_id, row.production_type)
+        company = bmp_workflow.company_for(db,current_user,company_id)
         bmp_workflow.submit(db, row, current_user, company)
     elif action == "approve":
         raise HTTPException(409, "Direct approval disabled; submit for mandatory review")

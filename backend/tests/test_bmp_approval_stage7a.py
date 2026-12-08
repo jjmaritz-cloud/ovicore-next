@@ -4,7 +4,7 @@ from sqlalchemy.orm import sessionmaker
 from fastapi import HTTPException
 from app import models
 from app.db import Base
-from app.routers import bmp_approval as a
+from app.routers import bmp_approval as a, bmp_permissions  # register LR2 metadata
 
 class ApprovalPathTest(unittest.TestCase):
     def setUp(self):
