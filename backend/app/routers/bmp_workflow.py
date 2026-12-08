@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from copy import deepcopy
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import Column, Integer, String, JSON, ForeignKey, UniqueConstraint
+from sqlalchemy import Column, Integer, String, JSON, ForeignKey, UniqueConstraint, func
 from sqlalchemy.orm import Session
 from typing import Literal
 from app import models
@@ -80,6 +80,49 @@ def submit(db,row,actor,company):
     state=dict(creator_id=actor.id,creator_name=actor.full_name,submitted_at=stamp(),content=content(row),outcome='pending',positions=[{**p,'decision':None,'comment':'','decided_at':None} for p in path['positions']],events=[])
     db.add(ReviewRound(company_id=row.company_id,version_id=row.id,number=1 if not previous else previous.number+1,state=state))
     row.status='In approval';row.revision+=1
+
+def can_edit_draft(row, actor):
+    return bool(actor.active and (actor.is_global_admin or (actor.is_company_admin and actor.company_id == row.company_id))
+                and row.status == 'Draft' and row.created_by_user_id == actor.id)
+
+
+_TERMINAL_FLOCK_STATUSES = ('transferred', 'depleted', 'closed', 'cancelled', 'canceled', 'processed', 'completed')
+
+
+def archive_blocker(db, row, actor):
+    """Return (HTTP status, reason) or None. Call under the company lock before writing.
+
+    Deliberately conservative retirement policy: do not make a released programme
+    unavailable while assigned to a non-terminal flock or a replacement is in review.
+    Legacy records without an identified creator may be retired by company admins
+    subject to the same operational protections. This does not change flock snapshots.
+    """
+    if not actor.active or not (actor.is_global_admin or (actor.is_company_admin and actor.company_id == row.company_id)):
+        return 403, 'Company administrator access required'
+    if row.status not in ('Draft', 'Approved'):
+        return 409, 'Only drafts or released programmes may be archived'
+    if row.created_by_user_id is not None and row.created_by_user_id != actor.id:
+        return 403, 'Only the identified creator may archive this version'
+    if row.status == 'Approved':
+        replacement = db.query(models.BMPVersion.id).filter(
+            models.BMPVersion.company_id == row.company_id,
+            models.BMPVersion.family_key == row.family_key,
+            models.BMPVersion.id != row.id,
+            models.BMPVersion.status.in_(['In approval', 'Review approved'])).first()
+        if replacement:
+            return 409, 'A replacement is in approval. Keep the released programme available until review is resolved.'
+        model = {'Broilers': models.BroilerPlacementPlan,
+                 'Commercial Rearing': models.LayerRearingFlock,
+                 'Commercial Layers': models.CommercialLayerFlock}.get(row.production_type)
+        if model is not None:
+            assigned = db.query(model.id).filter(
+                model.company_id == row.company_id,
+                model.bmp_snapshot['id'].as_integer() == row.id,
+                ~func.lower(func.trim(func.coalesce(model.status, ''))).in_(_TERMINAL_FLOCK_STATUSES)).first()
+            if assigned:
+                return 409, 'This programme is assigned to an open or planned flock. Release a replacement or close the assignment lifecycle before retirement.'
+    return None
+
 
 def allowed_read(actor,row,state):
     return bool(actor.is_global_admin or (actor.is_company_admin and actor.company_id==row.company_id) or actor.id==state['creator_id'] or any(p['user_id']==actor.id for p in state['positions']))

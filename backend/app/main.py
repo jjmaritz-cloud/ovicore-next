@@ -1030,10 +1030,15 @@ def bmp_types(company):
     return [kind for kind, flag in BMP_MODULES.items() if getattr(company, flag, False)]
 
 
-def bmp_out(row, db=None):
+def bmp_out(row, db=None, actor=None):
     result = {key: getattr(row, key) for key in ("id", "company_id", "family_key", "version", "production_type", "name", "status", "tasks", "revision", "created_by_user_id", "created_by", "created_at", "approved_by", "approved_at", "archived_by", "archived_at", "effective_date", "change_summary", "superseded_at", "superseded_by_id")}
     if db is not None:
         result["has_review"] = bmp_workflow.latest(db, row) is not None
+        if actor is not None:
+            result["can_edit_draft"] = bmp_workflow.can_edit_draft(row, actor)
+            blocker = bmp_workflow.archive_blocker(db, row, actor) if row.status in ("Draft", "Approved") else None
+            result["can_archive"] = row.status in ("Draft", "Approved") and blocker is None
+            result["archive_blocked_reason"] = blocker[1] if blocker else None
     return result
 
 
@@ -1050,7 +1055,7 @@ def bmp_companies(current_user: models.AppUser = Depends(get_current_user), db: 
 @app.get("/api/bmp/versions")
 def bmp_versions(company_id: int, current_user: models.AppUser = Depends(get_current_user), db: Session = Depends(get_db)):
     company = bmp_company(db, current_user, company_id)
-    return [bmp_out(row, db) for row in db.query(models.BMPVersion).filter(models.BMPVersion.company_id == company.id,
+    return [bmp_out(row, db, current_user) for row in db.query(models.BMPVersion).filter(models.BMPVersion.company_id == company.id,
         models.BMPVersion.production_type.in_(bmp_types(company))).order_by(models.BMPVersion.name, models.BMPVersion.version.desc()).all()]
 
 
@@ -1063,7 +1068,7 @@ def bmp_create(company_id: int, payload: schemas.BMPDraftIn, current_user: model
         status="Draft", revision=1, created_by=current_user.full_name, created_by_user_id=current_user.id,
         effective_date=payload.effective_date, change_summary=payload.change_summary)
     db.add(row); db.commit(); db.refresh(row)
-    return bmp_out(row, db)
+    return bmp_out(row, db, current_user)
 
 
 def bmp_locked(db, user, company_id, version_id):
@@ -1082,13 +1087,13 @@ def bmp_update(version_id: int, company_id: int, payload: schemas.BMPDraftUpdate
     row = bmp_locked(db, current_user, company_id, version_id)
     if row.status != "Draft" or row.revision != payload.revision:
         raise HTTPException(409, "Draft changed or locked; reload before editing")
-    if row.created_by_user_id is not None and row.created_by_user_id != current_user.id:
-        raise HTTPException(403, "Only the creator may edit this draft")
+    if not bmp_workflow.can_edit_draft(row, current_user):
+        raise HTTPException(403, "Only the identified creator may edit this draft. Recreate legacy drafts.")
     if row.production_type != payload.production_type:
         raise HTTPException(422, "Production type cannot change within a version family")
     row.name = payload.name; row.tasks = [t.model_dump() for t in payload.tasks]; row.revision += 1
     row.effective_date = payload.effective_date; row.change_summary = payload.change_summary
-    db.commit(); db.refresh(row); return bmp_out(row, db)
+    db.commit(); db.refresh(row); return bmp_out(row, db, current_user)
 
 
 @app.post("/api/bmp/versions/{version_id}/{action}")
@@ -1101,7 +1106,10 @@ def bmp_action(version_id: int, action: str, company_id: int, revision: int, cur
         bmp_workflow.submit(db, row, current_user, company)
     elif action == "approve":
         raise HTTPException(409, "Direct approval disabled; submit for mandatory review")
-    elif action == "archive" and row.status in ("Draft", "Approved"):
+    elif action == "archive":
+        blocker = bmp_workflow.archive_blocker(db, row, current_user)
+        if blocker:
+            raise HTTPException(*blocker)
         row.status = "Archived"; row.archived_by = current_user.full_name; row.archived_at = datetime.utcnow(); row.revision += 1
     elif action == "revise" and row.status in ("Approved", "Archived", "Rejected"):
         latest = db.query(models.BMPVersion).filter(models.BMPVersion.company_id == company_id,
@@ -1114,7 +1122,7 @@ def bmp_action(version_id: int, action: str, company_id: int, revision: int, cur
         db.add(row)
     else:
         raise HTTPException(409, "Invalid status transition")
-    db.commit(); db.refresh(row); return bmp_out(row, db)
+    db.commit(); db.refresh(row); return bmp_out(row, db, current_user)
 
 
 def bmp_today():

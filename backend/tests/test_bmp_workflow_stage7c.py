@@ -129,3 +129,40 @@ class WorkflowTest(unittest.TestCase):
         self.decide(3);self.decide(1,'release')
         historical=w.review(self.row.id,1,self.author,self.db,round_number=1)
         self.assertEqual([p['decision'] for p in historical['positions']],['approve']*4)
+
+    def test_read_only_draft_and_archive_capabilities(self):
+        other=self.user(6)
+        view=self.api['bmp_out'](self.row,self.db,other)
+        self.assertFalse(view['can_edit_draft']);self.assertFalse(view['can_archive'])
+        self.assertTrue(self.api['bmp_out'](self.row,self.db,self.author)['can_edit_draft'])
+        with self.assertRaises(HTTPException) as caught:
+            self.api['bmp_action'](self.row.id,'archive',1,self.row.revision,other,self.db)
+        self.assertEqual(caught.exception.status_code,403);self.assertEqual(self.row.status,'Draft')
+        self.row.created_by_user_id=None;self.db.commit()
+        self.assertFalse(self.api['bmp_out'](self.row,self.db,self.author)['can_edit_draft'])
+        payload=schemas.BMPDraftUpdate(name='Changed',production_type='Broilers',tasks=[self.task],revision=self.row.revision)
+        with self.assertRaises(HTTPException):self.api['bmp_update'](self.row.id,1,payload,self.author,self.db)
+        self.api['bmp_action'](self.row.id,'archive',1,self.row.revision,self.author,self.db)
+        self.assertEqual(self.row.status,'Archived')
+
+    def test_released_programme_cannot_be_archived_during_replacement_review(self):
+        self.configure();self.submit()
+        self.assertFalse(self.api['bmp_out'](self.old,self.db,self.author)['can_archive'])
+        with self.assertRaises(HTTPException) as caught:
+            self.api['bmp_action'](self.old.id,'archive',1,self.old.revision,self.author,self.db)
+        self.assertEqual(caught.exception.status_code,409);self.assertEqual(self.old.status,'Approved')
+        self.decide(1,'withdraw','Test withdrawal')
+        self.assertTrue(self.api['bmp_out'](self.old,self.db,self.author)['can_archive'])
+
+    def test_released_programme_protected_while_flock_open(self):
+        self.db.add(models.BroilerFarm(id=1,company_id=1,farm_name='Test farm',farm_type='broiler',active=True))
+        self.db.add(models.BroilerShed(id=1,company_id=1,farm_id=1,shed_name='Test shed',floor_area_m2=100))
+        self.db.flush()
+        flock=models.BroilerPlacementPlan(company_id=1,farm_id=1,shed_id=1,status='Planned',bmp_snapshot={'id':self.old.id,'version':1,'tasks':[self.task]})
+        self.db.add(flock);self.db.commit()
+        self.assertFalse(self.api['bmp_out'](self.old,self.db,self.author)['can_archive'])
+        with self.assertRaises(HTTPException):self.api['bmp_action'](self.old.id,'archive',1,self.old.revision,self.author,self.db)
+        self.assertEqual(self.old.status,'Approved')
+        flock.status='Closed';self.db.commit()
+        self.api['bmp_action'](self.old.id,'archive',1,self.old.revision,self.author,self.db)
+        self.assertEqual(self.old.status,'Archived');self.assertEqual(flock.bmp_snapshot['id'],self.old.id)
