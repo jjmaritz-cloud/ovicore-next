@@ -153,7 +153,24 @@ def notifications(company_id:int,current_user:models.AppUser=Depends(get_current
             if row.status=='Review approved': label='Fully approved — release required'
             elif row.status=='Draft' and state['outcome']=='changes': label='Changes requested'
             elif row.status=='Rejected' and not db.query(models.BMPVersion).filter(models.BMPVersion.company_id==company_id,models.BMPVersion.family_key==row.family_key,models.BMPVersion.version>row.version).first(): label='BMP rejected'
-            elif row.status=='In approval' and any(p['decision'] is None and not available(db,row,p) for p in state['positions']): label='Approval blocked — withdraw and resubmit'
+            elif row.status=='In approval':
+                label='Approval blocked — withdraw and resubmit' if any(p['decision'] is None and not available(db,row,p) for p in state['positions']) else 'In approval'
         if not label and row.status=='In approval' and (actor.is_global_admin or actor.is_company_admin) and any(p['decision'] is None and not available(db,row,p) for p in state['positions']): label='Approval blocked — contact creator'
-        if label: result.append(dict(version_id=row.id,company_id=company.id,name=row.name,version=row.version,production_type=row.production_type,label=label))
+        if label:
+            level=current_level(state)
+            waiting=[p['name'] for p in state['positions'] if p['decision'] is None and p['level']==level] if row.status=='In approval' else []
+            # The current stage started at submission or the last preceding-level approval.
+            since=max([state['submitted_at'],*(p['decided_at'] for p in state['positions'] if level is not None and p['level']<level and p['decision']=='approve' and p.get('decided_at'))]) if waiting else None
+            result.append(dict(version_id=row.id,company_id=company.id,name=row.name,version=row.version,production_type=row.production_type,label=label,approved=sum(p['decision']=='approve' for p in state['positions']),required=len(state['positions']),waiting=waiting,waiting_since=since,action='Review BMP' if pending(db,row,state,actor) else 'Release BMP' if row.status=='Review approved' and actor.id==state['creator_id'] else 'View BMP'))
     return result
+
+
+@router.get('/notification-summary')
+def notification_summary(company_id:int,current_user:models.AppUser=Depends(get_current_user),db:Session=Depends(get_db)):
+    company=company_for(db,current_user,company_id)
+    actor=current_user
+    items=notifications(company_id,actor,db)
+    enabled_types=[module for module,flag in MODULES.items() if getattr(company,flag,False)]
+    configured=bool(db.query(BMPApprovalPosition).filter(BMPApprovalPosition.company_id==company_id,BMPApprovalPosition.user_id==actor.id,BMPApprovalPosition.production_type.in_(enabled_types)).first())
+    creator=bool(db.query(models.BMPVersion).filter(models.BMPVersion.company_id==company_id,models.BMPVersion.created_by_user_id==actor.id,models.BMPVersion.production_type.in_(enabled_types)).first())
+    return dict(eligible=bool(items or configured or creator or actor.is_global_admin or actor.is_company_admin),items=items)

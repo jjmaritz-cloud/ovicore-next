@@ -108,3 +108,24 @@ class WorkflowTest(unittest.TestCase):
         with self.assertRaises(HTTPException):self.decide(2)
     def test_creator_id_on_new_version(self):
         self.db.delete(self.row);self.db.commit();row=self.api['bmp_action'](self.old.id,'revise',1,self.old.revision,self.author,self.db);self.assertEqual(row['created_by_user_id'],1);self.assertEqual(row['status'],'Draft')
+
+    def test_creator_progress_and_zero_counter_eligibility(self):
+        self.configure(((2,2),(5,2),(3,3)))
+        self.assertEqual(w.notification_summary(1,self.user(2),self.db),dict(eligible=True,items=[]))
+        self.assertEqual(w.notification_summary(2,self.user(4),self.db),dict(eligible=True,items=[]))
+        self.submit();n=self.notices(1)[0];self.assertEqual(n['waiting'],['User 2','User 5']);self.assertEqual(n['approved'],0);self.assertEqual(n['required'],3);self.assertEqual(n['action'],'View BMP');self.assertTrue(n['waiting_since'])
+        self.decide(5);n=self.notices(1)[0];self.assertEqual(n['waiting'],['User 2']);self.assertEqual(n['approved'],1);self.assertFalse(self.notices(3))
+        self.decide(2);n=self.notices(1)[0];self.assertEqual(n['waiting'],['User 3']);self.assertEqual(n['approved'],2)
+        self.decide(3);self.assertEqual(self.notices(1)[0]['action'],'Release BMP');self.decide(1,'release');self.assertFalse(self.notices(1))
+
+    def test_three_parallel_approvers_and_tenant_counter(self):
+        self.configure(((2,2),(5,2),(6,2),(3,3)))
+        self.assertFalse(w.notification_summary(1,self.user(2),self.db)['items'])
+        with self.assertRaises(HTTPException):w.notification_summary(1,self.user(4),self.db)
+        self.submit();self.assertEqual(len(self.notices(1)[0]['waiting']),3)
+        for i in (6,5):
+            self.decide(i);self.assertFalse(self.notices(3))
+        self.decide(2);self.assertEqual(self.notices(1)[0]['waiting'],['User 3']);self.assertTrue(self.notices(3))
+        self.decide(3);self.decide(1,'release')
+        historical=w.review(self.row.id,1,self.author,self.db,round_number=1)
+        self.assertEqual([p['decision'] for p in historical['positions']],['approve']*4)
