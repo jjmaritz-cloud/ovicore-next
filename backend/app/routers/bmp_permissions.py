@@ -85,6 +85,7 @@ def can_read_round(db, actor, row, state):
     # A locked review assignment grants access to its immutable submission only,
     # not to unrelated programmes or subsequent drafts. Existing rounds survive LR2.
     return bool(actor.id==state['creator_id'] or any(p['user_id']==actor.id for p in state['positions'])
+                or (any((p.get('delegation') or {}).get('user_id')==actor.id for p in state['positions']) and resolution_rights(db,actor,row.company_id,row.production_type)['can_substitute'])
                 or (rights(db,actor,row.company_id,row.production_type)['view_drafts'] and (not released(row) or rights(db,actor,row.company_id,row.production_type)['view_released'])))
 
 
@@ -157,3 +158,79 @@ def revoke_for_identity_change(db, user, actor, next_company_id, next_global):
         row.revision+=1
         db.add(BMPPermissionEvent(company_id=row.company_id,user_id=user.id,production_type=row.production_type,event=dict(
             actor_id=actor.id,actor_name=actor.full_name,user_name=user.full_name,at=datetime.now(timezone.utc).isoformat(),reason='Company or Global Admin identity changed; previous grants revoked',before=before,after=after,revision=row.revision)))
+
+    for row in db.query(BMPResolutionAuthority).filter_by(user_id=user.id).with_for_update().all():
+        before={k:bool(getattr(row,k)) for k in RESOLUTION_FIELDS}
+        if not any(before.values()): continue
+        after=dict.fromkeys(RESOLUTION_FIELDS,False)
+        for k in RESOLUTION_FIELDS:setattr(row,k,False)
+        row.revision+=1
+        db.add(BMPPermissionEvent(company_id=row.company_id,user_id=user.id,production_type=row.production_type,event=dict(kind='resolution_authority',actor_id=actor.id,actor_name=actor.full_name,user_name=user.full_name,at=datetime.now(timezone.utc).isoformat(),reason='Company or Global Admin identity changed; exceptional authority revoked',before=before,after=after,revision=row.revision)))
+
+
+# LR3/4: separate exceptional approval authority, default-deny for everyone.
+RESOLUTION_FIELDS = ('can_delegate', 'can_substitute', 'can_override')
+
+class BMPResolutionAuthority(Base):
+    __tablename__ = 'bmp_resolution_authority'
+    id = Column(Integer, primary_key=True)
+    company_id = Column(Integer, ForeignKey('companies.id', ondelete='CASCADE'), nullable=False)
+    user_id = Column(Integer, ForeignKey('app_users.id', ondelete='CASCADE'), nullable=False)
+    production_type = Column(String(50), nullable=False)
+    can_delegate = Column(Boolean, nullable=False, default=False)
+    can_substitute = Column(Boolean, nullable=False, default=False)
+    can_override = Column(Boolean, nullable=False, default=False)
+    revision = Column(Integer, nullable=False, default=1)
+    __table_args__ = (UniqueConstraint('company_id','user_id','production_type',name='uq_bmp_resolution_authority'),)
+
+class ResolutionAuthorityUpdate(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    production_type: Production
+    can_delegate: StrictBool
+    can_substitute: StrictBool
+    can_override: StrictBool
+    revision: int = Field(ge=0, strict=True)
+    reason: str = Field(min_length=1,max_length=500)
+
+
+def resolution_rights(db, actor, company_id, production_type):
+    empty = dict.fromkeys(RESOLUTION_FIELDS, False)
+    company = scope(db,actor,company_id)
+    if not company or actor.is_global_admin or not getattr(company,MODULES.get(production_type,'invalid'),False):
+        return empty
+    row=db.query(BMPResolutionAuthority).filter_by(company_id=company_id,user_id=actor.id,production_type=production_type).first()
+    return {k:bool(getattr(row,k)) for k in RESOLUTION_FIELDS} if row else empty
+
+
+def resolution_grants(db,company,user,actor):
+    rows={r.production_type:r for r in db.query(BMPResolutionAuthority).filter_by(company_id=company.id,user_id=user.id).all()}
+    return dict(can_edit=bool(actor.is_global_admin and actor.id!=user.id and user.active), permissions=[dict(production_type=t,revision=rows[t].revision if t in rows else 0,**{k:bool(getattr(rows[t],k)) if t in rows else False for k in RESOLUTION_FIELDS}) for t,flag in MODULES.items() if getattr(company,flag,False)])
+
+@router.get('/resolution-users/{user_id}')
+def get_resolution_authority(user_id:int,company_id:int,current_user:models.AppUser=Depends(get_current_user),db:Session=Depends(get_db)):
+    company=company_scope(db,current_user,company_id)
+    return resolution_grants(db,company,target_user(db,company_id,user_id),current_user)
+
+@router.put('/resolution-users/{user_id}')
+def put_resolution_authority(user_id:int,company_id:int,payload:ResolutionAuthorityUpdate,current_user:models.AppUser=Depends(get_current_user),db:Session=Depends(get_db)):
+    company=company_scope(db,current_user,company_id,lock=True)
+    db.refresh(current_user)
+    company_scope(db,current_user,company_id)
+    user=target_user(db,company_id,user_id,lock=True)
+    if not current_user.is_global_admin or current_user.id==user.id or not user.active:
+        raise HTTPException(403,'Only Global Admin may grant exceptional approval authority to an active company user')
+    if not getattr(company,MODULES[payload.production_type],False): raise HTTPException(403,'Production module unavailable')
+    reason=payload.reason.strip()
+    if not reason: raise HTTPException(422,'A reason is required')
+    row=db.query(BMPResolutionAuthority).filter_by(company_id=company_id,user_id=user_id,production_type=payload.production_type).with_for_update().first()
+    if (row.revision if row else 0)!=payload.revision: raise HTTPException(409,'Authority changed; reload before saving')
+    before={k:bool(getattr(row,k)) if row else False for k in RESOLUTION_FIELDS}
+    after={k:getattr(payload,k) for k in RESOLUTION_FIELDS}
+    if before!=after:
+        if not row:
+            row=BMPResolutionAuthority(company_id=company_id,user_id=user_id,production_type=payload.production_type,revision=0);db.add(row)
+        for k,v in after.items():setattr(row,k,v)
+        row.revision+=1
+        db.add(BMPPermissionEvent(company_id=company_id,user_id=user_id,production_type=payload.production_type,event=dict(kind='resolution_authority',actor_id=current_user.id,actor_name=current_user.full_name,user_name=user.full_name,at=datetime.now(timezone.utc).isoformat(),reason=reason,before=before,after=after,revision=row.revision)))
+        db.commit()
+    return resolution_grants(db,company,user,current_user)

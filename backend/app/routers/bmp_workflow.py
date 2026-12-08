@@ -3,7 +3,7 @@ import os
 from datetime import datetime, timezone
 from copy import deepcopy
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy import Column, Integer, String, JSON, ForeignKey, UniqueConstraint, func
 from sqlalchemy.orm import Session
 from typing import Literal
@@ -29,6 +29,16 @@ class Decision(BaseModel):
     revision: int = Field(ge=1, strict=True)
     decision: Literal['approve','changes','reject','withdraw','release']
     comment: str = Field(default='', max_length=4000)
+
+class Resolution(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    revision: int = Field(ge=1, strict=True)
+    position_id: int = Field(ge=1, strict=True)
+    action: Literal['delegate','restore','override']
+    reason: str = Field(min_length=1,max_length=4000)
+    confirmed: StrictBool
+    substitute_id: int | None = Field(default=None,ge=1,strict=True)
+
 
 def fail(message, code=409):
     raise HTTPException(code,message)
@@ -60,14 +70,29 @@ def content(row):
 def current_level(state):
     return min((p['level'] for p in state['positions'] if p['decision'] is None),default=None)
 
+def effective_user(p):
+    return (p.get('delegation') or {}).get('user_id',p['user_id'])
+
+
+def effective_name(p):
+    return (p.get('delegation') or {}).get('name',p['name'])
+
+
+def completed(p):
+    return p['decision'] in ('approve','override')
+
+
 def available(db,row,p):
+    if p.get('delegation'):
+        user=db.get(models.AppUser,effective_user(p))
+        return eligible(user,row.company_id) and permissions.resolution_rights(db,user,row.company_id,row.production_type)['can_substitute']
     user=db.get(models.AppUser,p['user_id'])
     position=db.query(BMPApprovalPosition).filter_by(id=p['id'],company_id=row.company_id,production_type=row.production_type).first()
     return eligible(user,row.company_id) and bool(position and position.user_id==p['user_id'])
 
 def pending(db,row,state,actor):
     level=current_level(state)
-    return row.status=='In approval' and actor.id!=state['creator_id'] and any(p['user_id']==actor.id and p['level']==level and p['decision'] is None and available(db,row,p) for p in state['positions'])
+    return row.status=='In approval' and actor.id!=state['creator_id'] and any(effective_user(p)==actor.id and p['level']==level and p['decision'] is None and available(db,row,p) for p in state['positions'])
 
 def submit(db,row,actor,company):
     if row.status!='Draft': fail('Only a saved draft can be submitted')
@@ -136,7 +161,75 @@ def review_payload(db,row,round_,actor):
         p['available']=available(db,row,p)
     rounds=[r for r in db.query(ReviewRound).filter_by(company_id=row.company_id,version_id=row.id).order_by(ReviewRound.number.desc()).all() if allowed_read(db,actor,row,r.state)]
     is_current=latest(db,row).number==round_.number
-    return dict(version_id=row.id,company_id=row.company_id,revision=row.revision,status=row.status if is_current else 'Historical review',round=round_.number,rounds=[dict(number=r.number,outcome=r.state['outcome']) for r in rounds],**state,can_open_studio=permissions.can_view_version(db,actor,row),can_decide=is_current and pending(db,row,state,actor),can_withdraw=is_current and actor.id==state['creator_id'] and row.status in ('In approval','Review approved'),can_release=is_current and actor.id==state['creator_id'] and row.status=='Review approved' and permissions.can_create(db,actor,row))
+    return dict(version_id=row.id,company_id=row.company_id,revision=row.revision,status=row.status if is_current else 'Historical review',round=round_.number,rounds=[dict(number=r.number,outcome=r.state['outcome']) for r in rounds],**state,resolution=resolution_options(db,row,state,actor) if is_current else dict(can_delegate=False,can_override=False,positions=[],substitutes=[]),can_open_studio=permissions.can_view_version(db,actor,row),can_decide=is_current and pending(db,row,state,actor),can_withdraw=is_current and actor.id==state['creator_id'] and row.status in ('In approval','Review approved'),can_release=is_current and actor.id==state['creator_id'] and row.status=='Review approved' and permissions.can_create(db,actor,row))
+
+
+
+def independent(state,actor_id,position_id):
+    return actor_id!=state['creator_id'] and not any(
+        p['user_id']==actor_id or (p['id']!=position_id and (effective_user(p)==actor_id or p.get('decided_by_id')==actor_id))
+        for p in state['positions'])
+
+
+def resolution_options(db,row,state,actor):
+    empty=dict(can_delegate=False,can_override=False,positions=[],substitutes=[])
+    if row.status!='In approval' or state['outcome']!='pending' or actor.id==state['creator_id']:
+        return empty
+    # Management visibility is an explicit prerequisite; a grant alone does not expose drafts.
+    if not permissions.rights(db,actor,row.company_id,row.production_type)['view_drafts']:
+        return empty
+    rights=permissions.resolution_rights(db,actor,row.company_id,row.production_type)
+    level=current_level(state)
+    targets=[p for p in state['positions'] if p['level']==level and p['decision'] is None and p['user_id']!=actor.id and effective_user(p)!=actor.id]
+    if not targets or not (rights['can_delegate'] or rights['can_override']):return empty
+    candidates=[]
+    if rights['can_delegate']:
+        for u in db.query(models.AppUser).filter_by(company_id=row.company_id,active=True,is_global_admin=False).all():
+            if u.id!=actor.id and permissions.resolution_rights(db,u,row.company_id,row.production_type)['can_substitute']:
+                valid=[p['id'] for p in targets if independent(state,u.id,p['id']) and effective_user(p)!=u.id]
+                if valid:candidates.append(dict(id=u.id,name=u.full_name,position_ids=valid))
+    return dict(can_delegate=rights['can_delegate'],can_override=rights['can_override'],positions=[dict(id=p['id'],name=p['name'],delegated=bool(p.get('delegation')),can_override=rights['can_override'] and independent(state,actor.id,p['id'])) for p in targets],substitutes=candidates)
+
+
+@router.post('/versions/{version_id}/resolution')
+def resolve(version_id:int,company_id:int,payload:Resolution,current_user:models.AppUser=Depends(get_current_user),db:Session=Depends(get_db)):
+    company=company_for(db,current_user,company_id,True)
+    db.refresh(current_user)
+    company_for(db,current_user,company_id)
+    row=version_for(db,company,version_id,True)
+    r=latest(db,row)
+    if not r or not allowed_read(db,current_user,row,r.state):fail('Review not found',404)
+    if row.revision!=payload.revision:fail('Version changed; reload first')
+    if row.status!='In approval' or r.state['outcome']!='pending':fail('Only a pending review may be resolved')
+    state=deepcopy(r.state);actor=current_user
+    if content(row)!=state['content']:fail('Submitted content changed; withdraw and resubmit')
+    reason=payload.reason.strip()
+    if not reason or not payload.confirmed:fail('Justification and confirmation required',422)
+    options=resolution_options(db,row,state,actor)
+    target=next((v for v in options['positions'] if v['id']==payload.position_id),None)
+    if not target:fail('No authority for this pending position',403)
+    p=next(p for p in state['positions'] if p['id']==target['id'])
+    event=dict(action=payload.action,actor_id=actor.id,actor_name=actor.full_name,at=stamp(),comment=reason,position_id=p['id'],original_user_id=p['user_id'],original_name=p['name'],previous_delegation=deepcopy(p.get('delegation')))
+    if payload.action=='delegate':
+        if not options['can_delegate']:fail('Delegation authority required',403)
+        candidate=next((u for u in options['substitutes'] if u['id']==payload.substitute_id and p['id'] in u['position_ids']),None)
+        if not candidate:fail('Select an independent authorised substitute',403)
+        p['delegation']=dict(user_id=candidate['id'],name=candidate['name'],by_id=actor.id,by_name=actor.full_name,at=event['at'],reason=reason)
+        event['substitute_id']=candidate['id'];event['substitute_name']=candidate['name']
+    elif payload.action=='restore':
+        if not options['can_delegate'] or not p.get('delegation'):fail('No delegation to restore or authority missing',403)
+        if payload.substitute_id is not None:fail('Unexpected substitute',422)
+        p.pop('delegation')
+    else:
+        if not target['can_override']:fail('Independent override authority required',403)
+        if payload.substitute_id is not None:fail('Unexpected substitute',422)
+        # An override is an actual personal approval by an authorised independent reviewer,
+        # never an unreviewed waiver or a fabricated decision by the absent approver.
+        p.update(decision='override',comment=reason,decided_at=event['at'],decided_by=actor.full_name,decided_by_id=actor.id)
+        if current_level(state) is None:row.status='Review approved';state['outcome']='approved'
+    state['events'].append(event);r.state=state;row.revision+=1;db.commit();db.refresh(row);db.refresh(r)
+    return review_payload(db,row,r,actor)
+
 
 @router.get('/versions/{version_id}')
 def review(version_id:int,company_id:int,current_user:models.AppUser=Depends(get_current_user),db:Session=Depends(get_db),round_number:int|None=None):
@@ -149,6 +242,8 @@ def review(version_id:int,company_id:int,current_user:models.AppUser=Depends(get
 @router.post('/versions/{version_id}/decision')
 def decide(version_id:int,company_id:int,payload:Decision,current_user:models.AppUser=Depends(get_current_user),db:Session=Depends(get_db)):
     company=company_for(db,current_user,company_id,True)
+    db.refresh(current_user)
+    company_for(db,current_user,company_id)
     row=version_for(db,company,version_id,True)
     r=latest(db,row)
     if not r or not allowed_read(db,current_user,row,r.state): fail('Review not found',404)
@@ -158,8 +253,8 @@ def decide(version_id:int,company_id:int,payload:Decision,current_user:models.Ap
         if not pending(db,row,state,actor): fail('Not your turn or approval position unavailable',403)
         if action!='approve' and not comment: fail('A reason is required',422)
         if content(row)!=state['content']: fail('Submitted content changed; withdraw and resubmit')
-        p=next(p for p in state['positions'] if p['user_id']==actor.id and p['decision'] is None)
-        p.update(decision=action,comment=comment,decided_at=stamp(),decided_by=actor.full_name)
+        p=next(p for p in state['positions'] if effective_user(p)==actor.id and p['decision'] is None and p['level']==current_level(state))
+        p.update(decision=action,comment=comment,decided_at=stamp(),decided_by=actor.full_name,decided_by_id=actor.id)
         if action=='changes': row.status='Draft';state['outcome']='changes'
         elif action=='reject': row.status='Rejected';state['outcome']='rejected'
         elif current_level(state) is None: row.status='Review approved';state['outcome']='approved'
@@ -169,7 +264,7 @@ def decide(version_id:int,company_id:int,payload:Decision,current_user:models.Ap
         row.status='Draft';state['outcome']='withdrawn'
     elif action=='release':
         if actor.id!=state['creator_id'] or not permissions.can_create(db,actor,row): fail('Only the authorised creator can release',403)
-        if row.status!='Review approved' or state['outcome']!='approved' or not state['positions'] or any(p['decision']!='approve' for p in state['positions']): fail('All mandatory approvals required')
+        if row.status!='Review approved' or state['outcome']!='approved' or not state['positions'] or any(not completed(p) for p in state['positions']): fail('All mandatory approvals required')
         if content(row)!=state['content']: fail('Submitted content changed; withdraw and resubmit')
         from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
         try: today=datetime.now(ZoneInfo(os.getenv('OVICORE_BMP_TIMEZONE','Australia/Sydney'))).date()
@@ -181,7 +276,9 @@ def decide(version_id:int,company_id:int,payload:Decision,current_user:models.Ap
         for p in prior:
             p.status='Superseded';p.superseded_at=now;p.superseded_by_id=row.id;p.revision+=1
         row.status='Approved';row.approved_by=actor.full_name;row.approved_at=now;state['outcome']='released'
-    state['events'].append(dict(action=action,actor_id=actor.id,actor_name=actor.full_name,at=stamp(),comment=comment))
+    event=dict(action=action,actor_id=actor.id,actor_name=actor.full_name,at=stamp(),comment=comment)
+    if action in ('approve','changes','reject'):event.update(position_id=p['id'],original_user_id=p['user_id'],original_name=p['name'],delegated=bool(p.get('delegation')))
+    state['events'].append(event)
     r.state=state;row.revision+=1;db.commit();db.refresh(row);db.refresh(r)
     return review_payload(db,row,r,actor)
 
@@ -203,11 +300,14 @@ def notifications(company_id:int,current_user:models.AppUser=Depends(get_current
                 label='Approval blocked — withdraw and resubmit' if any(p['decision'] is None and not available(db,row,p) for p in state['positions']) else 'In approval'
         if not label and row.status=='In approval' and permissions.rights(db,actor,company_id,row.production_type)['view_drafts'] and any(p['decision'] is None and not available(db,row,p) for p in state['positions']): label='Approval blocked — contact creator'
         if label:
+            if actor.id==state['creator_id'] and row.status=='In approval' and label=='In approval':
+                if any(p['decision']=='override' for p in state['positions']):label='In approval — override recorded'
+                elif any(p.get('delegation') for p in state['positions']):label='In approval — delegated review'
             level=current_level(state)
-            waiting=[p['name'] for p in state['positions'] if p['decision'] is None and p['level']==level] if row.status=='In approval' else []
+            waiting=[effective_name(p) for p in state['positions'] if p['decision'] is None and p['level']==level] if row.status=='In approval' else []
             # The current stage started at submission or the last preceding-level approval.
-            since=max([state['submitted_at'],*(p['decided_at'] for p in state['positions'] if level is not None and p['level']<level and p['decision']=='approve' and p.get('decided_at'))]) if waiting else None
-            result.append(dict(version_id=row.id,company_id=company.id,name=row.name,version=row.version,production_type=row.production_type,label=label,approved=sum(p['decision']=='approve' for p in state['positions']),required=len(state['positions']),waiting=waiting,waiting_since=since,action='Review BMP' if pending(db,row,state,actor) else 'Release BMP' if row.status=='Review approved' and actor.id==state['creator_id'] and permissions.can_create(db,actor,row) else 'View BMP'))
+            since=max([state['submitted_at'],*(p['decided_at'] for p in state['positions'] if level is not None and p['level']<level and completed(p) and p.get('decided_at'))]) if waiting else None
+            result.append(dict(version_id=row.id,company_id=company.id,name=row.name,version=row.version,production_type=row.production_type,label=label,approved=sum(completed(p) for p in state['positions']),required=len(state['positions']),waiting=waiting,waiting_since=since,action='Review BMP' if pending(db,row,state,actor) else 'Release BMP' if row.status=='Review approved' and actor.id==state['creator_id'] and permissions.can_create(db,actor,row) else 'View BMP'))
     return result
 
 
@@ -219,4 +319,4 @@ def notification_summary(company_id:int,current_user:models.AppUser=Depends(get_
     enabled_types=[module for module,flag in MODULES.items() if getattr(company,flag,False)]
     configured=bool(db.query(BMPApprovalPosition).filter(BMPApprovalPosition.company_id==company_id,BMPApprovalPosition.user_id==actor.id,BMPApprovalPosition.production_type.in_(enabled_types)).first())
     creator=bool(db.query(models.BMPVersion).filter(models.BMPVersion.company_id==company_id,models.BMPVersion.created_by_user_id==actor.id,models.BMPVersion.production_type.in_(enabled_types)).first())
-    return dict(eligible=bool(items or configured or creator or any(permissions.rights(db,actor,company_id,t)['create_amend'] for t in enabled_types) or any(permissions.rights(db,actor,company_id,t)['view_drafts'] for t in enabled_types)),items=items)
+    return dict(eligible=bool(items or configured or creator or any(permissions.rights(db,actor,company_id,t)['create_amend'] for t in enabled_types) or any(permissions.rights(db,actor,company_id,t)['view_drafts'] for t in enabled_types) or any(any(permissions.resolution_rights(db,actor,company_id,t).values()) for t in enabled_types)),items=items)
