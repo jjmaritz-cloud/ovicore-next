@@ -1,0 +1,145 @@
+{
+  "valid": {
+    "records": [
+      {
+        "date": "2026-12-08",
+        "shed": "HOUSE-1",
+        "feed_t": 2.45,
+        "water_ml": 4820000,
+        "weight_g": 1850,
+        "dead": 12,
+        "culls": 2,
+        "eggs": 0,
+        "temp_c": 24.5,
+        "humidity": 65,
+        "co2": 1100,
+        "ammonia": 8,
+        "light_h": 18
+      },
+      {
+        "date": "2026-12-09",
+        "shed": "HOUSE-1",
+        "feed_t": 2.52,
+        "water_ml": 4910000,
+        "weight_g": 1920,
+        "dead": 9,
+        "culls": 2,
+        "eggs": 0,
+        "temp_c": 24.5,
+        "humidity": 65,
+        "co2": 1100,
+        "ammonia": 8,
+        "light_h": 18
+      }
+    ]
+  },
+  "mixed": {
+    "records": [
+      {
+        "date": "2026-12-08",
+        "shed": "HOUSE-1",
+        "feed_t": 2.45,
+        "water_ml": 4820000,
+        "weight_g": 1850,
+        "dead": 12,
+        "culls": 2,
+        "eggs": 0,
+        "temp_c": 24.5,
+        "humidity": 65,
+        "co2": 1100,
+        "ammonia": 8,
+        "light_h": 18
+      },
+      {
+        "date": "2026-12-09",
+        "shed": "HOUSE-1",
+        "feed_t": 2.52,
+        "water_ml": 4910000,
+        "weight_g": 1920,
+        "dead": 9,
+        "culls": 2,
+        "eggs": 0,
+        "temp_c": 24.5,
+        "humidity": 65,
+        "co2": 1100,
+        "ammonia": 8,
+        "light_h": 18
+      },
+      {
+        "date": "2026-12-08",
+        "shed": "HOUSE-1",
+        "feed_t": 2.45,
+        "water_ml": 4820000,
+        "weight_g": 1850,
+        "dead": 12,
+        "culls": 2,
+        "eggs": 0,
+        "temp_c": 24.5,
+        "humidity": 65,
+        "co2": 1100,
+        "ammonia": 8,
+        "light_h": 18
+      },
+      {
+        "date": "2026-12-08",
+        "shed": "UNKNOWN-DEMO",
+        "feed_t": 2.45,
+        "water_ml": 4820000,
+        "weight_g": 1850,
+        "dead": 12,
+        "culls": 2,
+        "eggs": 0,
+        "temp_c": 24.5,
+        "humidity": 65,
+        "co2": 1100,
+        "ammonia": 8,
+        "light_h": 18
+      },
+      {
+        "date": null,
+        "shed": "HOUSE-1",
+        "feed_t": 2.45,
+        "water_ml": 4820000,
+        "weight_g": 1850,
+        "dead": 12,
+        "culls": 2,
+        "eggs": 0,
+        "temp_c": 24.5,
+        "humidity": 65,
+        "co2": 1100,
+        "ammonia": 8,
+        "light_h": 18
+      },
+      {
+        "date": "2026-12-10",
+        "shed": "HOUSE-1",
+        "feed_t": 2.45,
+        "water_ml": 4820000,
+        "weight_g": 1850,
+        "dead": -1,
+        "culls": 2,
+        "eggs": 0,
+        "temp_c": 24.5,
+        "humidity": 65,
+        "co2": 1100,
+        "ammonia": 8,
+        "light_h": 18
+      },
+      {
+        "date": "2026-12-10",
+        "shed": "HOUSE-1",
+        "feed_t": 2.45,
+        "water_ml": 4820000,
+        "weight_g": null,
+        "dead": 12,
+        "culls": 2,
+        "eggs": 0,
+        "temp_c": 24.5,
+        "humidity": 65,
+        "co2": 1100,
+        "ammonia": 8,
+        "light_h": 18
+      }
+    ]
+  }
+}
