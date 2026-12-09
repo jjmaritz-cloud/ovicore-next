@@ -57,3 +57,29 @@ def test_malformed_missing_header_and_no_echo(setup):
     assert client.put(URL,content=b'x'*17000,headers={**HEADERS,'Content-Type':'application/json'}).status_code==413
     assert client.delete(URL).status_code==400
     db.commit.assert_not_called()
+
+
+def test_manual_probe_permissions_and_no_writes(setup,monkeypatch):
+    from unittest.mock import patch
+    client,db,c,app=setup
+    test_url=URL.replace('/configuration','/test')
+    monkeypatch.delenv('OVICORE_INTEGRATION_LIVE_TEST_ENABLED',raising=False)
+    assert client.post(test_url,headers=HEADERS).status_code==503
+    monkeypatch.setenv('OVICORE_INTEGRATION_LIVE_TEST_ENABLED','1')
+    assert client.post(test_url).status_code==400
+    db.query.return_value.filter_by.return_value.first.return_value=None
+    # Company query also uses first; use side effects to differentiate.
+    db.query.return_value.filter_by.return_value.first.side_effect=[object(),None]
+    assert client.post(test_url.replace('/1/connections','/2/connections'),headers=HEADERS).status_code==404
+    db.query.return_value.filter_by.return_value.first.side_effect=None
+    db.query.return_value.filter_by.return_value.first.return_value=c
+    assert client.post(test_url,headers=HEADERS).status_code==409
+    assert client.put(URL,json=PAYLOAD,headers=HEADERS).status_code==200
+    db.commit.reset_mock()
+    with patch('app.integrations.live_test.run_probe',return_value={'ok':True,'http_status':200}) as probe:
+        assert client.post(test_url,headers=HEADERS).status_code==200
+        probe.assert_called_once()
+        db.commit.assert_not_called()
+        app.dependency_overrides[get_current_user]=lambda:SimpleNamespace(id=7,is_global_admin=False)
+        assert client.post(test_url,headers=HEADERS).status_code==403
+        assert probe.call_count==1

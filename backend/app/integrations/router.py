@@ -209,3 +209,32 @@ def clear_connection_configuration(company_id:int, connection_id:int, request:Re
     c.config_updated_at = datetime.now(timezone.utc)
     db.commit()
     return connection_view(c)
+
+
+@router.post('/{company_id}/connections/{connection_id}/test')
+def test_api_connection(company_id:int, connection_id:int, request:Request, user=Depends(get_current_user), db:Session=Depends(get_db)):
+    import os
+    from .secure_config import unseal
+    from .live_test import run_probe, ProbeError
+    authorize(db,user,company_id)
+    if request.headers.get('X-OviCore-Integration') != '1':
+        raise HTTPException(400,'Integration request header required')
+    if os.getenv('OVICORE_INTEGRATION_LIVE_TEST_ENABLED') != '1':
+        raise HTTPException(503,'Manual API connection testing is disabled by the deployment administrator.')
+    c = db.query(APIConnection).filter_by(company_id=company_id,id=connection_id).first()
+    if not c:
+        raise HTTPException(404,'Connection not found in selected company')
+    if c.status != 'draft' or not c.encrypted_config:
+        raise HTTPException(409,'A configured draft connection is required')
+    try:
+        config = unseal(c.encrypted_config,company_id,connection_id)
+    except ConfigError as exc:
+        raise HTTPException(400,str(exc)) from None
+    except ConfigUnavailable as exc:
+        raise HTTPException(503,str(exc)) from None
+    # No transaction or row lock held during network I/O. No operational writes.
+    db.rollback()
+    try:
+        return run_probe(config)
+    except ProbeError as exc:
+        raise HTTPException(502,str(exc)) from None
