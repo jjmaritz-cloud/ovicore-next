@@ -1,0 +1,59 @@
+"""Route tests; require the project's real authentication dependencies installed."""
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+import pytest
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+from cryptography.fernet import Fernet
+from app.integrations.router import router, configure_connection, list_connections, scoped_connection, get_current_user, get_db
+from app.integrations.secure_config import SecureConfig, unseal
+
+@pytest.fixture
+def setup(monkeypatch):
+    monkeypatch.setenv('OVICORE_INTEGRATION_ALLOWED_HOSTS','api.vendor.example')
+    monkeypatch.setenv('OVICORE_INTEGRATION_ENCRYPTION_KEY',Fernet.generate_key().decode())
+    db=MagicMock()
+    c=SimpleNamespace(id=5,company_id=1,name='demo',vendor='demo',profile_id=2,interval_minutes=60,status='draft',endpoint_host=None,auth_type=None,encrypted_config=None,config_actor_id=None,config_updated_at=None)
+    db.query.return_value.filter_by.return_value.first.return_value=object()
+    db.query.return_value.filter_by.return_value.with_for_update.return_value.first.return_value=c
+    db.query.return_value.filter_by.return_value.order_by.return_value.all.return_value=[c]
+    app=FastAPI(); app.include_router(router)
+    app.dependency_overrides[get_db]=lambda:db
+    app.dependency_overrides[get_current_user]=lambda:SimpleNamespace(id=7,is_global_admin=True)
+    return TestClient(app),db,c,app
+
+URL='/api/admin/integrations/1/connections/5/configuration'
+HEADERS={'X-OviCore-Integration':'1'}
+PAYLOAD={'endpoint':'https://api.vendor.example/v1','auth_type':'bearer','secret':'not-for-browser'}
+
+def test_save_list_clear_and_no_secret(setup):
+    client,db,c,_=setup
+    r=client.put(URL,json=PAYLOAD,headers=HEADERS)
+    assert r.status_code==200 and r.json()['configured'] and r.json()['status']=='draft'
+    assert 'not-for-browser' not in r.text and c.encrypted_config not in r.text
+    assert unseal(c.encrypted_config,1,5).secret.get_secret_value()=='not-for-browser'
+    db.query.return_value.filter_by.return_value.with_for_update.return_value.first.assert_called()
+    assert 'not-for-browser' not in client.get('/api/admin/integrations/1/connections').text
+    r=client.delete(URL,headers=HEADERS)
+    assert r.status_code==200 and not r.json()['configured'] and c.encrypted_config is None
+    assert c.config_actor_id==7
+
+def test_cross_company_and_non_admin(setup):
+    client,db,c,app=setup
+    db.query.return_value.filter_by.return_value.with_for_update.return_value.first.return_value=None
+    r=client.put(URL.replace('/1/connections','/2/connections'),json=PAYLOAD,headers=HEADERS)
+    assert r.status_code==404
+    db.query.return_value.filter_by.assert_called_with(company_id=2,id=5)
+    app.dependency_overrides[get_current_user]=lambda:SimpleNamespace(id=7,is_global_admin=False)
+    assert client.put(URL,json=PAYLOAD,headers=HEADERS).status_code==403
+    assert c.encrypted_config is None
+    db.commit.assert_not_called()
+
+def test_malformed_missing_header_and_no_echo(setup):
+    client,db,c,_=setup
+    assert client.put(URL,json=PAYLOAD).status_code==415
+    r=client.put(URL,json={**PAYLOAD,'secret':{'private':'not-for-browser'}},headers=HEADERS)
+    assert r.status_code==400 and 'not-for-browser' not in r.text
+    assert client.put(URL,content=b'x'*17000,headers={**HEADERS,'Content-Type':'application/json'}).status_code==413
+    assert client.delete(URL).status_code==400
+    db.commit.assert_not_called()

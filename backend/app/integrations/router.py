@@ -1,4 +1,8 @@
 import hashlib
+from datetime import datetime, timezone
+from fastapi import Request
+from pydantic import ValidationError
+from .secure_config import SecureConfig, ConfigError, ConfigUnavailable, seal
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
@@ -128,7 +132,7 @@ class ConnectionIn(BaseModel):
 
 
 def connection_view(c):
-    return {"id":c.id,"name":c.name,"vendor":c.vendor,"profile_id":c.profile_id,"interval_minutes":c.interval_minutes,"status":c.status}
+    return {"id":c.id,"name":c.name,"vendor":c.vendor,"profile_id":c.profile_id,"interval_minutes":c.interval_minutes,"status":c.status,"endpoint_host":c.endpoint_host,"auth_type":c.auth_type,"configured":bool(c.encrypted_config),"config_actor_id":c.config_actor_id,"config_updated_at":c.config_updated_at}
 
 
 @router.get('/{company_id}/connections')
@@ -150,4 +154,58 @@ def create_connection(company_id:int,payload:ConnectionIn,user=Depends(get_curre
         db.commit()
     except IntegrityError:
         db.rollback(); raise HTTPException(409,'Connection name already exists or profile no longer available')
+    return connection_view(c)
+
+
+async def secure_config_body(request: Request) -> SecureConfig:
+    # Custom header + JSON: reject simple cross-origin form submissions. Never echo validation input.
+    if request.headers.get('X-OviCore-Integration') != '1' or request.headers.get('content-type','').split(';')[0].strip().lower() != 'application/json':
+        raise HTTPException(415, 'Integration configuration requires JSON and the integration request header')
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > 16384:
+            raise HTTPException(413, 'Configuration request too large')
+        data.extend(chunk)
+    try:
+        return SecureConfig.model_validate_json(data)
+    except (ValidationError, ValueError):
+        raise HTTPException(400, 'Invalid configuration or authentication fields') from None
+
+
+def scoped_connection(db, company_id, connection_id):
+    c = db.query(APIConnection).filter_by(company_id=company_id, id=connection_id).with_for_update().first()
+    if not c:
+        raise HTTPException(404, 'Connection not found in selected company')
+    return c
+
+
+@router.put('/{company_id}/connections/{connection_id}/configuration')
+def configure_connection(company_id:int, connection_id:int, payload:SecureConfig=Depends(secure_config_body), user=Depends(get_current_user), db:Session=Depends(get_db)):
+    authorize(db,user,company_id)
+    c = scoped_connection(db,company_id,connection_id)
+    try:
+        host, token = seal(payload,company_id,connection_id)
+    except ConfigError as exc:
+        raise HTTPException(400,str(exc)) from None
+    except ConfigUnavailable as exc:
+        raise HTTPException(503,str(exc)) from None
+    c.endpoint_host = host
+    c.auth_type = payload.auth_type
+    c.encrypted_config = token
+    c.config_actor_id = user.id
+    c.config_updated_at = datetime.now(timezone.utc)
+    db.commit()
+    return connection_view(c)
+
+
+@router.delete('/{company_id}/connections/{connection_id}/configuration')
+def clear_connection_configuration(company_id:int, connection_id:int, request:Request, user=Depends(get_current_user), db:Session=Depends(get_db)):
+    authorize(db,user,company_id)
+    if request.headers.get('X-OviCore-Integration') != '1':
+        raise HTTPException(400,'Integration request header required')
+    c = scoped_connection(db,company_id,connection_id)
+    c.endpoint_host = c.auth_type = c.encrypted_config = None
+    c.config_actor_id = user.id
+    c.config_updated_at = datetime.now(timezone.utc)
+    db.commit()
     return connection_view(c)
