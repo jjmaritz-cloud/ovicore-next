@@ -83,3 +83,26 @@ def test_manual_probe_permissions_and_no_writes(setup,monkeypatch):
         app.dependency_overrides[get_current_user]=lambda:SimpleNamespace(id=7,is_global_admin=False)
         assert client.post(test_url,headers=HEADERS).status_code==403
         assert probe.call_count==1
+
+
+def test_api_draft_mapping_scoped_and_cleared(setup,monkeypatch):
+    client,db,c,app=setup
+    assert client.put(URL,json=PAYLOAD,headers=HEADERS).status_code==200
+    monkeypatch.setattr('app.integrations.router.company_sheds',lambda db,company_id:[SimpleNamespace(id=1)])
+    url=URL.replace('/configuration','/mapping')
+    data=dict(config_revision=c.config_updated_at.isoformat(),record_path='$[*]',date_path='$[*].date',date_format='%Y-%m-%d',shed_path='$[*].shed',shed_map={'A':1},metrics={'feed_kg':{'path':'$[*].feed','unit':'kg'}})
+    assert client.put(url,json=data).status_code==415
+    assert client.put(url,json={**data,'config_revision':'2000-01-01T00:00:00+00:00'},headers=HEADERS).status_code==409
+    assert client.put(url,json={**data,'shed_map':{'A':2}},headers=HEADERS).status_code==400
+    assert client.put(url,json=data,headers=HEADERS).status_code==200
+    assert c.api_mapping['saved_by']==7 and c.status=='draft'
+    db.query.return_value.filter_by.return_value.first.return_value=c
+    assert client.get(url).json()['mapping']['record_path']=='$[*]'
+    db.query.return_value.filter_by.return_value.with_for_update.return_value.first.return_value=None
+    assert client.put(url.replace('/1/connections','/2/connections'),json=data,headers=HEADERS).status_code==404
+    db.query.return_value.filter_by.return_value.with_for_update.return_value.first.return_value=c
+    app.dependency_overrides[get_current_user]=lambda:SimpleNamespace(id=7,is_global_admin=False)
+    assert client.put(url,json=data,headers=HEADERS).status_code==403
+    assert client.get(url).status_code==403
+    app.dependency_overrides[get_current_user]=lambda:SimpleNamespace(id=7,is_global_admin=True)
+    assert client.delete(URL,headers=HEADERS).status_code==200 and c.api_mapping is None

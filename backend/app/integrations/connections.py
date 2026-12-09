@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, ForeignKeyConstraint, UniqueConstraint, CheckConstraint, func
+from sqlalchemy import Column, JSON, Integer, String, Text, DateTime, ForeignKey, ForeignKeyConstraint, UniqueConstraint, CheckConstraint, func
 from app.db import Base
 
 class APIConnection(Base):
@@ -15,6 +15,7 @@ class APIConnection(Base):
     endpoint_host = Column(String(253), nullable=True)
     auth_type = Column(String(20), nullable=True)
     encrypted_config = Column(Text, nullable=True)
+    api_mapping = Column(JSON, nullable=True)
     config_actor_id = Column(Integer, nullable=True)
     config_updated_at = Column(DateTime(timezone=True), nullable=True)
     __table_args__ = (

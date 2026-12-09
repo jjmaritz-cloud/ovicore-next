@@ -132,7 +132,7 @@ class ConnectionIn(BaseModel):
 
 
 def connection_view(c):
-    return {"id":c.id,"name":c.name,"vendor":c.vendor,"profile_id":c.profile_id,"interval_minutes":c.interval_minutes,"status":c.status,"endpoint_host":c.endpoint_host,"auth_type":c.auth_type,"configured":bool(c.encrypted_config),"config_actor_id":c.config_actor_id,"config_updated_at":c.config_updated_at}
+    return {"id":c.id,"name":c.name,"vendor":c.vendor,"profile_id":c.profile_id,"interval_minutes":c.interval_minutes,"status":c.status,"endpoint_host":c.endpoint_host,"auth_type":c.auth_type,"configured":bool(c.encrypted_config),"mapping_saved":bool(getattr(c,"api_mapping",None)),"config_actor_id":c.config_actor_id,"config_updated_at":c.config_updated_at}
 
 
 @router.get('/{company_id}/connections')
@@ -189,6 +189,7 @@ def configure_connection(company_id:int, connection_id:int, payload:SecureConfig
         raise HTTPException(400,str(exc)) from None
     except ConfigUnavailable as exc:
         raise HTTPException(503,str(exc)) from None
+    c.api_mapping = None
     c.endpoint_host = host
     c.auth_type = payload.auth_type
     c.encrypted_config = token
@@ -204,6 +205,7 @@ def clear_connection_configuration(company_id:int, connection_id:int, request:Re
     if request.headers.get('X-OviCore-Integration') != '1':
         raise HTTPException(400,'Integration request header required')
     c = scoped_connection(db,company_id,connection_id)
+    c.api_mapping = None
     c.endpoint_host = c.auth_type = c.encrypted_config = None
     c.config_actor_id = user.id
     c.config_updated_at = datetime.now(timezone.utc)
@@ -238,3 +240,41 @@ def test_api_connection(company_id:int, connection_id:int, request:Request, user
         return run_probe(config)
     except ProbeError as exc:
         raise HTTPException(502,str(exc)) from None
+
+
+from .api_mapping import DraftMapping, validate_mapping
+
+@router.get('/{company_id}/connections/{connection_id}/mapping')
+def get_api_mapping(company_id:int, connection_id:int, user=Depends(get_current_user), db:Session=Depends(get_db)):
+    authorize(db,user,company_id)
+    c=db.query(APIConnection).filter_by(company_id=company_id,id=connection_id).first()
+    if not c: raise HTTPException(404,'Connection not found in selected company')
+    return {'mapping':c.api_mapping}
+
+
+async def mapping_body(request:Request)->DraftMapping:
+    if request.headers.get('X-OviCore-Integration') != '1' or request.headers.get('content-type','').split(';')[0].strip().lower() != 'application/json':
+        raise HTTPException(415,'Mapping requires JSON and the integration request header')
+    data=bytearray()
+    async for chunk in request.stream():
+        if len(data)+len(chunk)>65536: raise HTTPException(413,'Mapping request too large')
+        data.extend(chunk)
+    try: return DraftMapping.model_validate_json(data)
+    except (ValidationError,ValueError): raise HTTPException(400,'Invalid draft mapping') from None
+
+
+@router.put('/{company_id}/connections/{connection_id}/mapping')
+def save_api_mapping(company_id:int, connection_id:int, payload:DraftMapping=Depends(mapping_body), user=Depends(get_current_user), db:Session=Depends(get_db)):
+    authorize(db,user,company_id)
+    c=scoped_connection(db,company_id,connection_id)
+    if c.status!='draft' or not c.encrypted_config or not c.config_updated_at:
+        raise HTTPException(409,'A configured draft connection is required')
+    try: revision=datetime.fromisoformat(payload.config_revision)
+    except ValueError: raise HTTPException(400,'Invalid configuration revision') from None
+    if revision != c.config_updated_at:
+        raise HTTPException(409,'Connection settings changed; refresh and test again')
+    try: validate_mapping(payload,{s.id for s in company_sheds(db,company_id)})
+    except ValueError as exc: raise HTTPException(400,str(exc)) from None
+    c.api_mapping={**payload.model_dump(),'saved_by':user.id,'saved_at':datetime.now(timezone.utc).isoformat()}
+    db.commit()
+    return {'mapping':c.api_mapping}
