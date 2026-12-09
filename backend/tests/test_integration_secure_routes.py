@@ -106,3 +106,32 @@ def test_api_draft_mapping_scoped_and_cleared(setup,monkeypatch):
     assert client.get(url).status_code==403
     app.dependency_overrides[get_current_user]=lambda:SimpleNamespace(id=7,is_global_admin=True)
     assert client.delete(URL,headers=HEADERS).status_code==200 and c.api_mapping is None
+
+
+def test_mapping_preview_permissions_and_no_writes(setup,monkeypatch):
+    from unittest.mock import patch
+    client,db,c,app=setup
+    preview=URL.replace('/configuration','/preview')
+    monkeypatch.delenv('OVICORE_INTEGRATION_LIVE_TEST_ENABLED',raising=False)
+    assert client.post(preview,headers=HEADERS).status_code==503
+    monkeypatch.setenv('OVICORE_INTEGRATION_LIVE_TEST_ENABLED','1')
+    assert client.post(preview).status_code==400
+    first=db.query.return_value.filter_by.return_value.first
+    first.side_effect=[object(),None]
+    assert client.post(preview.replace('/1/connections','/2/connections'),headers=HEADERS).status_code==404
+    first.side_effect=None
+    first.return_value=c
+    assert client.post(preview,headers=HEADERS).status_code==409
+    assert client.put(URL,json=PAYLOAD,headers=HEADERS).status_code==200
+    monkeypatch.setattr('app.integrations.router.company_sheds',lambda db,company_id:[SimpleNamespace(id=1)])
+    data=dict(config_revision=c.config_updated_at.isoformat(),record_path='$[*]',date_path='$[*].date',date_format='%Y-%m-%d',shed_path='$[*].shed',shed_map={'A':1},metrics={'feed_kg':{'path':'$[*].feed','unit':'kg'}})
+    assert client.put(URL.replace('/configuration','/mapping'),json=data,headers=HEADERS).status_code==200
+    db.commit.reset_mock()
+    with patch('app.integrations.live_test.run_probe',return_value={'ok':True,'validation':{'ready':True}}) as probe:
+        result=client.post(preview,headers=HEADERS)
+        assert result.status_code==200 and result.headers['cache-control']=='no-store'
+        probe.assert_called_once()
+        db.commit.assert_not_called()
+        app.dependency_overrides[get_current_user]=lambda:SimpleNamespace(id=7,is_global_admin=False)
+        assert client.post(preview,headers=HEADERS).status_code==403
+        assert probe.call_count==1

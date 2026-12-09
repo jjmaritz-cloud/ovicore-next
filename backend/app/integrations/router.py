@@ -278,3 +278,46 @@ def save_api_mapping(company_id:int, connection_id:int, payload:DraftMapping=Dep
     c.api_mapping={**payload.model_dump(),'saved_by':user.id,'saved_at':datetime.now(timezone.utc).isoformat()}
     db.commit()
     return {'mapping':c.api_mapping}
+
+
+@router.post('/{company_id}/connections/{connection_id}/preview')
+def preview_api_mapping(company_id:int, connection_id:int, request:Request, user=Depends(get_current_user), db:Session=Depends(get_db)):
+    import os
+    from .secure_config import unseal
+    from .live_test import run_probe, ProbeError
+    authorize(db,user,company_id)
+    if request.headers.get('X-OviCore-Integration') != '1':
+        raise HTTPException(400,'Integration request header required')
+    if os.getenv('OVICORE_INTEGRATION_LIVE_TEST_ENABLED') != '1':
+        raise HTTPException(503,'Manual API testing is disabled')
+    c=db.query(APIConnection).filter_by(company_id=company_id,id=connection_id).first()
+    if not c: raise HTTPException(404,'Connection not found in selected company')
+    if c.status!='draft' or not c.encrypted_config or not c.api_mapping or not c.config_updated_at:
+        raise HTTPException(409,'Save a configured draft mapping first')
+    try:
+        mapping=DraftMapping.model_validate({k:v for k,v in c.api_mapping.items() if k not in {'saved_by','saved_at'}})
+        if datetime.fromisoformat(mapping.config_revision)!=c.config_updated_at:
+            raise ValueError('Stale mapping')
+        valid_sheds={s.id for s in company_sheds(db,company_id)}
+        validate_mapping(mapping,valid_sheds)
+    except (ValueError,ValidationError):
+        raise HTTPException(409,'Mapping is invalid or stale; review and save it again') from None
+    try:
+        config=unseal(c.encrypted_config,company_id,connection_id)
+    except ConfigError as exc:
+        raise HTTPException(400,str(exc)) from None
+    except ConfigUnavailable as exc:
+        raise HTTPException(503,str(exc)) from None
+    # Recheck the snapshot after network I/O; do not show stale results.
+    snapshot=(c.config_updated_at,c.encrypted_config,c.api_mapping)
+    db.rollback()
+    try: result=run_probe(config,mapping,valid_sheds)
+    except ProbeError as exc: raise HTTPException(502,str(exc)) from None
+    authorize(db,user,company_id)
+    current=db.query(APIConnection).filter_by(company_id=company_id,id=connection_id).first()
+    if not current or (current.config_updated_at,current.encrypted_config,current.api_mapping)!=snapshot or current.status!='draft':
+        raise HTTPException(409,'Connection changed during preview; retry')
+    if valid_sheds!={s.id for s in company_sheds(db,company_id)}:
+        raise HTTPException(409,'Company sheds changed during preview; retry')
+    from fastapi.responses import JSONResponse
+    return JSONResponse(result,headers={'Cache-Control':'no-store'})

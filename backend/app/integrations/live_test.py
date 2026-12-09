@@ -75,7 +75,7 @@ def shape(data):
     return {'root_type': 'scalar'}
 
 
-def _probe(config):
+def _probe(config, mapping=None, valid_sheds=None):
     start = time.monotonic()
     host = validated_host(config.endpoint)
     ip = public_addresses(host)[0]
@@ -123,6 +123,9 @@ def _probe(config):
         except (ValueError, UnicodeError, RecursionError):
             return {**result, 'message': 'Endpoint returned invalid JSON.'}
         if expired.is_set(): raise ProbeError('Connection test timed out.')
+        if mapping is not None:
+            from .api_preview import preview_mapping
+            return {**result, 'ok': True, 'elapsed_ms': round((time.monotonic()-start)*1000), 'message': 'Read-only mapping preview.', 'validation': preview_mapping(parsed, mapping, valid_sheds)}
         return {**result, 'ok': True, 'elapsed_ms': round((time.monotonic()-start)*1000), 'message': 'JSON response verified.', 'preview': {**shape(parsed), **discover_fields(parsed)}}
     finally:
         timer.cancel()
@@ -131,11 +134,11 @@ def _probe(config):
         conn.close()
 
 
-def run_probe(config):
+def run_probe(config, mapping=None, valid_sheds=None):
     if not _SLOTS.acquire(blocking=False):
         raise ProbeError('Connection testing is busy; try again later.')
     try:
-        future = _POOL.submit(_probe, config)
+        future = _POOL.submit(_probe, config, mapping, valid_sheds)
     except BaseException:
         _SLOTS.release()
         raise
