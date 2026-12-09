@@ -10,6 +10,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 from .secure_config import validated_host
+from .field_discovery import discover_fields
 
 MAX_BODY = 256 * 1024
 TIMEOUT = 8
@@ -122,7 +123,7 @@ def _probe(config):
         except (ValueError, UnicodeError, RecursionError):
             return {**result, 'message': 'Endpoint returned invalid JSON.'}
         if expired.is_set(): raise ProbeError('Connection test timed out.')
-        return {**result, 'ok': True, 'elapsed_ms': round((time.monotonic()-start)*1000), 'message': 'JSON response verified.', 'preview': shape(parsed)}
+        return {**result, 'ok': True, 'elapsed_ms': round((time.monotonic()-start)*1000), 'message': 'JSON response verified.', 'preview': {**shape(parsed), **discover_fields(parsed)}}
     finally:
         timer.cancel()
         if response is not None:

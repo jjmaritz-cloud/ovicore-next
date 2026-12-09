@@ -5,7 +5,7 @@ import os
 import re
 from urllib.parse import urlsplit
 from cryptography.fernet import Fernet, InvalidToken
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator, field_validator
 from typing import Literal
 
 HOST = re.compile(r'(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?\Z')
@@ -24,6 +24,12 @@ class SecureConfig(BaseModel):
     secret: SecretStr | None = None
     username: SecretStr | None = None
     api_key_header: Literal['X-API-Key', 'API-Key'] | None = None
+
+    @field_validator('endpoint', mode='before')
+    @classmethod
+    def trim_endpoint(cls, value):
+        # Accept accidental outer ASCII spaces only; controls and embedded spaces remain invalid.
+        return value.strip(' ') if isinstance(value, str) else value
 
     @model_validator(mode='after')
     def validate_credentials(self):
