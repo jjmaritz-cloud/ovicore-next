@@ -25,7 +25,7 @@ class APIConnection(Base):
         UniqueConstraint("company_id", "name", name="uq_api_connection_tenant_name"),
         CheckConstraint("data_category IN ('poultry_production','environmental','erp_procurement','inventory','financial','documents','other')", name="ck_api_connection_category"),
         CheckConstraint("direction IN ('inbound','outbound','bidirectional')", name="ck_api_connection_direction"),
-        CheckConstraint("(data_category = 'poultry_production' AND direction = 'inbound' AND profile_id IS NOT NULL) OR (NOT (data_category = 'poultry_production' AND direction = 'inbound') AND profile_id IS NULL AND encrypted_config IS NULL)", name="ck_api_connection_supported_path"),
+        CheckConstraint("(data_category = 'poultry_production' AND direction = 'inbound' AND profile_id IS NOT NULL AND (auth_type IS NULL OR auth_type <> 'oauth_client')) OR (NOT (data_category = 'poultry_production' AND direction = 'inbound') AND profile_id IS NULL AND (encrypted_config IS NULL OR (data_category = 'erp_procurement' AND lower(vendor) = 'microsoft dynamics 365 business central' AND auth_type IS NOT NULL AND auth_type = 'oauth_client' AND api_mapping IS NULL)))", name="ck_api_connection_supported_path"),
         CheckConstraint("status = 'draft'", name="ck_api_connection_draft_only"),
         CheckConstraint("interval_minutes IN (15,30,60,360,1440)", name="ck_api_connection_interval"),
     )

@@ -145,13 +145,23 @@ def poultry_path(c):
             and c.vendor.strip().casefold() != BC_VENDOR.casefold())
 
 
+def bc_auth_path(c):
+    return (getattr(c,'data_category',None) == 'erp_procurement'
+            and c.vendor.strip().casefold() == BC_VENDOR.casefold())
+
+
+def require_configuration_path(c):
+    if not bc_auth_path(c):
+        require_poultry_path(c)
+
+
 def require_poultry_path(c):
     if not poultry_path(c):
         raise HTTPException(409,'This connection category or direction is planned only; live configuration and mapping are not enabled')
 
 
 def connection_view(c):
-    return {"id":c.id,"name":c.name,"vendor":c.vendor,"profile_id":c.profile_id,"data_category":getattr(c,"data_category","poultry_production"),"direction":getattr(c,"direction","inbound"),"live_supported":poultry_path(c),"interval_minutes":c.interval_minutes,"status":c.status,"endpoint_host":c.endpoint_host,"auth_type":c.auth_type,"configured":bool(c.encrypted_config),"mapping_saved":bool(getattr(c,"api_mapping",None)),"config_actor_id":c.config_actor_id,"config_updated_at":c.config_updated_at}
+    return {"id":c.id,"name":c.name,"vendor":c.vendor,"profile_id":c.profile_id,"data_category":getattr(c,"data_category","poultry_production"),"direction":getattr(c,"direction","inbound"),"live_supported":poultry_path(c),"oauth_supported":bc_auth_path(c),"interval_minutes":c.interval_minutes,"status":c.status,"endpoint_host":c.endpoint_host,"auth_type":c.auth_type,"configured":bool(c.encrypted_config),"mapping_saved":bool(getattr(c,"api_mapping",None)),"config_actor_id":c.config_actor_id,"config_updated_at":c.config_updated_at}
 
 
 @router.get('/{company_id}/connections')
@@ -209,14 +219,17 @@ def scoped_connection(db, company_id, connection_id):
 def configure_connection(company_id:int, connection_id:int, payload:SecureConfig=Depends(secure_config_body), user=Depends(get_current_user), db:Session=Depends(get_db)):
     authorize(db,user,company_id)
     c = scoped_connection(db,company_id,connection_id)
-    require_poultry_path(c)
+    require_configuration_path(c)
+    if bc_auth_path(c) != (payload.auth_type == 'oauth_client'):
+        raise HTTPException(400,'OAuth client credentials are required for Business Central only')
     try:
         host, token = seal(payload,company_id,connection_id)
     except ConfigError as exc:
         raise HTTPException(400,str(exc)) from None
     except ConfigUnavailable as exc:
         raise HTTPException(503,str(exc)) from None
-    c.api_mapping = None
+    if poultry_path(c):
+        c.api_mapping = None
     c.endpoint_host = host
     c.auth_type = payload.auth_type
     c.encrypted_config = token
@@ -232,8 +245,9 @@ def clear_connection_configuration(company_id:int, connection_id:int, request:Re
     if request.headers.get('X-OviCore-Integration') != '1':
         raise HTTPException(400,'Integration request header required')
     c = scoped_connection(db,company_id,connection_id)
-    require_poultry_path(c)
-    c.api_mapping = None
+    require_configuration_path(c)
+    if poultry_path(c):
+        c.api_mapping = None
     c.endpoint_host = c.auth_type = c.encrypted_config = None
     c.config_actor_id = user.id
     c.config_updated_at = datetime.now(timezone.utc)
@@ -265,7 +279,7 @@ def test_api_connection(company_id:int, connection_id:int, request:Request, user
     c = db.query(APIConnection).filter_by(company_id=company_id,id=connection_id).first()
     if not c:
         raise HTTPException(404,'Connection not found in selected company')
-    require_poultry_path(c)
+    require_configuration_path(c)
     if c.status != 'draft' or not c.encrypted_config:
         raise HTTPException(409,'A configured draft connection is required')
     try:
@@ -274,17 +288,27 @@ def test_api_connection(company_id:int, connection_id:int, request:Request, user
         raise HTTPException(400,str(exc)) from None
     except ConfigUnavailable as exc:
         raise HTTPException(503,str(exc)) from None
+    oauth = bc_auth_path(c)
+    if oauth != (config.auth_type == 'oauth_client'):
+        raise HTTPException(409,'Stored authentication does not match connection category')
+    if oauth and os.getenv('OVICORE_INTEGRATION_OAUTH_TEST_ENABLED') != '1':
+        raise HTTPException(503,'OAuth testing is disabled by the deployment administrator.')
+    activity = 'authentication_test' if oauth else 'connection_test'
     actor_id=user.id
     correlation_id=str(uuid4())
     start=monotonic()
     # No transaction or row lock held during network I/O. Audit writes only.
     db.rollback()
     try:
-        result=run_probe(config)
+        if oauth:
+            from .oauth_test import run_oauth_test
+            result=run_oauth_test(config)
+        else:
+            result=run_probe(config)
     except ProbeError as exc:
-        record_activity(db,company_id,connection_id,actor_id,'connection_test',correlation_id,failure='probe_failed',elapsed_ms=round((monotonic()-start)*1000))
+        record_activity(db,company_id,connection_id,actor_id,activity,correlation_id,failure='probe_failed',elapsed_ms=round((monotonic()-start)*1000))
         raise HTTPException(502,str(exc)) from None
-    record_activity(db,company_id,connection_id,actor_id,'connection_test',correlation_id,result=result)
+    record_activity(db,company_id,connection_id,actor_id,activity,correlation_id,result=result)
     return result
 
 

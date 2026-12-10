@@ -54,6 +54,8 @@ class PinnedHTTPS(http.client.HTTPSConnection):
 
 
 def auth_headers(config):
+    if config.auth_type == 'oauth_client':
+        raise ProbeError('OAuth is restricted to authentication diagnostics.')
     headers = {'Accept': 'application/json', 'Accept-Encoding': 'identity', 'Connection': 'close'}
     secret = config.secret.get_secret_value() if config.secret else ''
     if config.auth_type == 'bearer':

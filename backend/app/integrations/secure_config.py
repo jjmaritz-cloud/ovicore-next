@@ -20,10 +20,12 @@ class ConfigUnavailable(RuntimeError):
 class SecureConfig(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True, hide_input_in_errors=True)
     endpoint: str = Field(min_length=1, max_length=2048)
-    auth_type: Literal['none', 'bearer', 'api_key', 'basic']
+    auth_type: Literal['none', 'bearer', 'api_key', 'basic', 'oauth_client']
     secret: SecretStr | None = None
     username: SecretStr | None = None
     api_key_header: Literal['X-API-Key', 'API-Key'] | None = None
+
+    client_id: str | None = None
 
     @field_validator('endpoint', mode='before')
     @classmethod
@@ -39,6 +41,15 @@ class SecureConfig(BaseModel):
         for v in (secret, username):
             if len(v) > 4096 or any(ord(c) < 33 or ord(c) > 126 for c in v):
                 raise ValueError('Invalid credential format')
+        if self.auth_type == 'oauth_client':
+            if not secret or self.username is not None or self.api_key_header is not None:
+                raise ValueError('Invalid OAuth credentials')
+            guid = r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
+            if not self.client_id or not re.fullmatch(guid, self.client_id) or not re.fullmatch(r'https://login\.microsoftonline\.com/'+guid+r'/oauth2/v2\.0/token', self.endpoint):
+                raise ValueError('Microsoft tenant and client GUIDs required')
+            return self
+        if self.client_id is not None:
+            raise ValueError('Unexpected OAuth fields')
         if self.auth_type == 'none':
             if self.secret is not None or self.username is not None or self.api_key_header is not None:
                 raise ValueError('Unexpected credentials')
@@ -95,6 +106,8 @@ def seal(config: SecureConfig, company_id: int, connection_id: int) -> tuple[str
                'secret': config.secret.get_secret_value() if config.secret else None,
                'username': config.username.get_secret_value() if config.username else None,
                'api_key_header': config.api_key_header}
+    if config.client_id is not None:
+        payload['client_id'] = config.client_id
     return host, cipher().encrypt(json.dumps(payload, separators=(',', ':')).encode()).decode('ascii')
 
 
