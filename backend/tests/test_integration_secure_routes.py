@@ -79,7 +79,10 @@ def test_manual_probe_permissions_and_no_writes(setup,monkeypatch):
     with patch('app.integrations.live_test.run_probe',return_value={'ok':True,'http_status':200}) as probe:
         assert client.post(test_url,headers=HEADERS).status_code==200
         probe.assert_called_once()
-        db.commit.assert_not_called()
+        db.commit.assert_called_once()
+        audit=db.add.call_args.args[0]
+        assert audit.company_id==1 and audit.connection_id==5 and audit.actor_id==7
+        assert audit.direction=='inbound' and audit.status=='success'
         app.dependency_overrides[get_current_user]=lambda:SimpleNamespace(id=7,is_global_admin=False)
         assert client.post(test_url,headers=HEADERS).status_code==403
         assert probe.call_count==1
@@ -131,7 +134,10 @@ def test_mapping_preview_permissions_and_no_writes(setup,monkeypatch):
         result=client.post(preview,headers=HEADERS)
         assert result.status_code==200 and result.headers['cache-control']=='no-store'
         probe.assert_called_once()
-        db.commit.assert_not_called()
+        db.commit.assert_called_once()
+        audit=db.add.call_args.args[0]
+        assert audit.company_id==1 and audit.connection_id==5 and audit.actor_id==7
+        assert audit.direction=='inbound' and audit.status=='success'
         app.dependency_overrides[get_current_user]=lambda:SimpleNamespace(id=7,is_global_admin=False)
         assert client.post(preview,headers=HEADERS).status_code==403
         assert probe.call_count==1

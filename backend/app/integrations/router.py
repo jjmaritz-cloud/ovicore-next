@@ -1,4 +1,7 @@
 import hashlib
+from uuid import uuid4
+from time import monotonic
+from .activity import APIActivity, record_activity, activity_view
 from datetime import datetime, timezone
 from fastapi import Request
 from pydantic import ValidationError
@@ -213,6 +216,17 @@ def clear_connection_configuration(company_id:int, connection_id:int, request:Re
     return connection_view(c)
 
 
+@router.get('/{company_id}/api-activity')
+def list_api_activity(company_id:int,user=Depends(get_current_user),db:Session=Depends(get_db)):
+    authorize(db,user,company_id)
+    from fastapi.responses import JSONResponse
+    from fastapi.encoders import jsonable_encoder
+    rows=db.query(APIActivity).filter_by(company_id=company_id).order_by(APIActivity.id.desc()).limit(100).all()
+    connections=db.query(APIConnection).filter_by(company_id=company_id).all()
+    names={c.id:c.name for c in connections}
+    return JSONResponse(jsonable_encoder([dict(activity_view(r),connection_name=names.get(r.connection_id)) for r in rows]),headers={'Cache-Control':'no-store'})
+
+
 @router.post('/{company_id}/connections/{connection_id}/test')
 def test_api_connection(company_id:int, connection_id:int, request:Request, user=Depends(get_current_user), db:Session=Depends(get_db)):
     import os
@@ -234,12 +248,18 @@ def test_api_connection(company_id:int, connection_id:int, request:Request, user
         raise HTTPException(400,str(exc)) from None
     except ConfigUnavailable as exc:
         raise HTTPException(503,str(exc)) from None
-    # No transaction or row lock held during network I/O. No operational writes.
+    actor_id=user.id
+    correlation_id=str(uuid4())
+    start=monotonic()
+    # No transaction or row lock held during network I/O. Audit writes only.
     db.rollback()
     try:
-        return run_probe(config)
+        result=run_probe(config)
     except ProbeError as exc:
+        record_activity(db,company_id,connection_id,actor_id,'connection_test',correlation_id,failure='probe_failed',elapsed_ms=round((monotonic()-start)*1000))
         raise HTTPException(502,str(exc)) from None
+    record_activity(db,company_id,connection_id,actor_id,'connection_test',correlation_id,result=result)
+    return result
 
 
 from .api_mapping import DraftMapping, validate_mapping
@@ -310,14 +330,22 @@ def preview_api_mapping(company_id:int, connection_id:int, request:Request, user
         raise HTTPException(503,str(exc)) from None
     # Recheck the snapshot after network I/O; do not show stale results.
     snapshot=(c.config_updated_at,c.encrypted_config,c.api_mapping)
+    actor_id=user.id
+    correlation_id=str(uuid4())
+    start=monotonic()
     db.rollback()
     try: result=run_probe(config,mapping,valid_sheds)
-    except ProbeError as exc: raise HTTPException(502,str(exc)) from None
+    except ProbeError as exc:
+        record_activity(db,company_id,connection_id,actor_id,'mapping_preview',correlation_id,failure='probe_failed',elapsed_ms=round((monotonic()-start)*1000))
+        raise HTTPException(502,str(exc)) from None
     authorize(db,user,company_id)
     current=db.query(APIConnection).filter_by(company_id=company_id,id=connection_id).first()
     if not current or (current.config_updated_at,current.encrypted_config,current.api_mapping)!=snapshot or current.status!='draft':
+        record_activity(db,company_id,connection_id,actor_id,'mapping_preview',correlation_id,result=result,failure='configuration_changed')
         raise HTTPException(409,'Connection changed during preview; retry')
     if valid_sheds!={s.id for s in company_sheds(db,company_id)}:
+        record_activity(db,company_id,connection_id,actor_id,'mapping_preview',correlation_id,result=result,failure='shed_scope_changed')
         raise HTTPException(409,'Company sheds changed during preview; retry')
     from fastapi.responses import JSONResponse
+    record_activity(db,company_id,connection_id,actor_id,'mapping_preview',correlation_id,result=result)
     return JSONResponse(result,headers={'Cache-Control':'no-store'})
