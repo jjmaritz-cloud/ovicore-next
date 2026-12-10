@@ -130,12 +130,28 @@ class ConnectionIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=120)
     vendor: str = Field(min_length=1, max_length=120)
-    profile_id: int = Field(gt=0)
+    profile_id: int | None = Field(default=None,gt=0)
+    data_category: Literal['poultry_production','environmental','erp_procurement','inventory','financial','documents','other'] = 'poultry_production'
+    direction: Literal['inbound','outbound','bidirectional'] = 'inbound'
     interval_minutes: Literal[15,30,60,360,1440] = 60
 
 
+BC_VENDOR = 'Microsoft Dynamics 365 Business Central'
+
+
+def poultry_path(c):
+    return (getattr(c,'data_category','poultry_production') == 'poultry_production'
+            and getattr(c,'direction','inbound') == 'inbound'
+            and c.vendor.strip().casefold() != BC_VENDOR.casefold())
+
+
+def require_poultry_path(c):
+    if not poultry_path(c):
+        raise HTTPException(409,'This connection category or direction is planned only; live configuration and mapping are not enabled')
+
+
 def connection_view(c):
-    return {"id":c.id,"name":c.name,"vendor":c.vendor,"profile_id":c.profile_id,"interval_minutes":c.interval_minutes,"status":c.status,"endpoint_host":c.endpoint_host,"auth_type":c.auth_type,"configured":bool(c.encrypted_config),"mapping_saved":bool(getattr(c,"api_mapping",None)),"config_actor_id":c.config_actor_id,"config_updated_at":c.config_updated_at}
+    return {"id":c.id,"name":c.name,"vendor":c.vendor,"profile_id":c.profile_id,"data_category":getattr(c,"data_category","poultry_production"),"direction":getattr(c,"direction","inbound"),"live_supported":poultry_path(c),"interval_minutes":c.interval_minutes,"status":c.status,"endpoint_host":c.endpoint_host,"auth_type":c.auth_type,"configured":bool(c.encrypted_config),"mapping_saved":bool(getattr(c,"api_mapping",None)),"config_actor_id":c.config_actor_id,"config_updated_at":c.config_updated_at}
 
 
 @router.get('/{company_id}/connections')
@@ -149,9 +165,16 @@ def create_connection(company_id:int,payload:ConnectionIn,user=Depends(get_curre
     authorize(db,user,company_id)
     if not payload.name.strip() or not payload.vendor.strip():
         raise HTTPException(400,'Name and vendor are required')
-    if not db.query(ImportProfile).filter_by(company_id=company_id,id=payload.profile_id).first():
-        raise HTTPException(404,'Profile not found in selected company')
-    c=APIConnection(company_id=company_id,profile_id=payload.profile_id,name=payload.name.strip(),vendor=payload.vendor.strip(),interval_minutes=payload.interval_minutes,actor_id=user.id,status='draft')
+    if payload.vendor.strip().casefold() == BC_VENDOR.casefold() and payload.data_category != 'erp_procurement':
+        raise HTTPException(400,'Business Central requires ERP & Procurement category')
+    if poultry_path(payload):
+        if payload.profile_id is None:
+            raise HTTPException(400,'A poultry mapping profile is required')
+        if not db.query(ImportProfile).filter_by(company_id=company_id,id=payload.profile_id).first():
+            raise HTTPException(404,'Profile not found in selected company')
+    elif payload.profile_id is not None:
+        raise HTTPException(400,'Planned connections cannot use poultry mapping profiles')
+    c=APIConnection(company_id=company_id,profile_id=payload.profile_id,data_category=payload.data_category,direction=payload.direction,name=payload.name.strip(),vendor=payload.vendor.strip(),interval_minutes=payload.interval_minutes,actor_id=user.id,status='draft')
     db.add(c)
     try:
         db.commit()
@@ -186,6 +209,7 @@ def scoped_connection(db, company_id, connection_id):
 def configure_connection(company_id:int, connection_id:int, payload:SecureConfig=Depends(secure_config_body), user=Depends(get_current_user), db:Session=Depends(get_db)):
     authorize(db,user,company_id)
     c = scoped_connection(db,company_id,connection_id)
+    require_poultry_path(c)
     try:
         host, token = seal(payload,company_id,connection_id)
     except ConfigError as exc:
@@ -208,6 +232,7 @@ def clear_connection_configuration(company_id:int, connection_id:int, request:Re
     if request.headers.get('X-OviCore-Integration') != '1':
         raise HTTPException(400,'Integration request header required')
     c = scoped_connection(db,company_id,connection_id)
+    require_poultry_path(c)
     c.api_mapping = None
     c.endpoint_host = c.auth_type = c.encrypted_config = None
     c.config_actor_id = user.id
@@ -240,6 +265,7 @@ def test_api_connection(company_id:int, connection_id:int, request:Request, user
     c = db.query(APIConnection).filter_by(company_id=company_id,id=connection_id).first()
     if not c:
         raise HTTPException(404,'Connection not found in selected company')
+    require_poultry_path(c)
     if c.status != 'draft' or not c.encrypted_config:
         raise HTTPException(409,'A configured draft connection is required')
     try:
@@ -269,6 +295,7 @@ def get_api_mapping(company_id:int, connection_id:int, user=Depends(get_current_
     authorize(db,user,company_id)
     c=db.query(APIConnection).filter_by(company_id=company_id,id=connection_id).first()
     if not c: raise HTTPException(404,'Connection not found in selected company')
+    require_poultry_path(c)
     return {'mapping':c.api_mapping}
 
 
@@ -287,6 +314,7 @@ async def mapping_body(request:Request)->DraftMapping:
 def save_api_mapping(company_id:int, connection_id:int, payload:DraftMapping=Depends(mapping_body), user=Depends(get_current_user), db:Session=Depends(get_db)):
     authorize(db,user,company_id)
     c=scoped_connection(db,company_id,connection_id)
+    require_poultry_path(c)
     if c.status!='draft' or not c.encrypted_config or not c.config_updated_at:
         raise HTTPException(409,'A configured draft connection is required')
     try: revision=datetime.fromisoformat(payload.config_revision)
@@ -312,6 +340,7 @@ def preview_api_mapping(company_id:int, connection_id:int, request:Request, user
         raise HTTPException(503,'Manual API testing is disabled')
     c=db.query(APIConnection).filter_by(company_id=company_id,id=connection_id).first()
     if not c: raise HTTPException(404,'Connection not found in selected company')
+    require_poultry_path(c)
     if c.status!='draft' or not c.encrypted_config or not c.api_mapping or not c.config_updated_at:
         raise HTTPException(409,'Save a configured draft mapping first')
     try:
