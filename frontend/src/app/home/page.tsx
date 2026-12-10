@@ -63,7 +63,7 @@ const modules: ModuleCard[] = [
     description:
       "Placements, growth, bodyweight, uniformity, feed, mortality and transfer readiness.",
     tags: ["Growth", "Uniformity", "Transfers"],
-    href: "/layers/rearing/flocks",
+    href: "/layers/rearing",
     status: "Core",
     statusClass: "home-status-foundation",
     icon: Sprout,
@@ -77,7 +77,7 @@ const modules: ModuleCard[] = [
     description:
       "Egg production, feed intake, mortality, standards, flock performance and profitability.",
     tags: ["Production", "Feed", "Performance"],
-    href: "/layers",
+    href: "/layers/commercial",
     status: "Core",
     statusClass: "home-status-foundation",
     icon: ChartNoAxesCombined,
