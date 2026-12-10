@@ -48,3 +48,11 @@
 
 .filterSearch { margin-left:auto; min-width:0; }
 @media(max-width:600px){ .filterSearch{margin-left:0;width:100%;} .filterSearch .search{width:100%;} }
+
+/* Selector uses the same global Home styles; only the action grouping is local. */
+.selectorActions { display:flex; align-items:center; justify-content:flex-end; gap:12px; flex-wrap:wrap; min-width:0; }
+.selectorActions :global(.home-module-search) { width: min(245px, 100%); }
+.selectorBack { display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:46px; padding:0 14px; border-radius:12px; background:#fff; color:#075b49; font-weight:750; font-size:13px; text-decoration:none; white-space:nowrap; }
+.selectorBack:focus-visible { outline:3px solid #e8a444; outline-offset:3px; }
+@media(max-width:900px) { .selectorActions { justify-content:flex-start; width:100%; } }
+@media(max-width:480px) { .selectorActions :global(.home-module-search) { width:100%; } }
