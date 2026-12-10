@@ -1,7 +1,7 @@
 "use client";
 import {useCallback,useEffect,useState} from "react";
 import {useSearchParams} from "next/navigation";
-import OviCoreModuleHeader from "@/components/OviCoreModuleHeader";
+import OviCoreMasterPage from "@/components/ovicore/OviCoreMasterPage";
 import {getCurrentUser,type CurrentUser} from "@/lib/currentUser";
 type Flock={id:number;flock_code:string;farm_id:number;shed_id:number};
 type Batch={id:number;batch_code:string;flock_id:number;farm_id:number;shed_id:number;lay_date:string;egg_count:number;storage_location:string;notes:string|null};
@@ -17,7 +17,7 @@ export default function EggStorage(){
  useEffect(()=>{void load(company)},[company,load]);
  const canEdit=!!(user?.is_global_admin||user?.is_company_admin);
  async function save(e:React.FormEvent){e.preventDefault();if(!canEdit||!company||!flock)return;setSaving(true);setError("");setMessage("");try{await getJson("/api/grading/batches",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({company_id:Number(company),flock_id:Number(flock),lay_date:layDate,egg_count:Number(count),batch_code:code,storage_location:location,notes:notes||null})});setMessage("Egg batch recorded.");setCount("");setCode("");setNotes("");await load(company)}catch(e){setError(e instanceof Error?e.message:String(e))}finally{setSaving(false)}}
- return <main className="grading-page"><div className="grading-shell"><OviCoreModuleHeader eyebrow="OVICORE ECOSYSTEM / GRADING" title="Egg Storage" description="Farm egg collections and batch history · Stage 1 administrator pilot" actions={[{label:"Grading Overview",href:"/grading",type:"home"}]}/>
+ return <OviCoreMasterPage module="grading" eyebrow="OviCore · Grading" title="Egg Storage" description="Farm egg collections and batch history · Stage 1 administrator pilot" actions={[{label:"Grading Overview",href:"/grading",type:"home"}]}><div className="grading-content">
  {!ready?<div className="grading-panel">Checking access…</div>:!user?<div className="grading-alert">Please sign in.</div>:!canEdit?<div className="grading-alert">The Grading pilot is currently restricted to administrators.</div>:<>
  {!company&&<div className="grading-alert">Select your working company on OviCore Home to load its egg batches.</div>}
  {error&&<div className="grading-alert" role="alert">{error}</div>}{message&&<p className="grading-success" role="status">{message}</p>}
@@ -29,5 +29,5 @@ export default function EggStorage(){
  <div><button className="grading-button" type="submit" disabled={!company||!flock||saving||busy}>{saving?"Saving…":"Record batch"}</button></div></form></section>
  <section className="grading-panel"><div className="grading-subhead"><div><h2>Recorded batches</h2><p>Collection register · company scoped · newest first</p></div><button type="button" className="grading-filter" onClick={()=>void load(company)} disabled={!company||busy}>{busy?"Loading…":"Refresh"}</button></div><div className="grading-table-wrap"><table className="grading-table"><thead><tr><th>Batch</th><th>Flock</th><th>Lay date</th><th>Eggs</th><th>Storage location</th></tr></thead><tbody>{batches.map(b=><tr key={b.id}><td>{b.batch_code}</td><td>{flocks.find(f=>f.id===b.flock_id)?.flock_code??b.flock_id}</td><td>{b.lay_date}</td><td>{b.egg_count.toLocaleString()}</td><td>{b.storage_location}</td></tr>)}</tbody></table></div>{!batches.length&&<p className="grading-muted">No recorded batches for this company.</p>}</section>
  </>}
- </div></main>;
+ </div></OviCoreMasterPage>;
 }
