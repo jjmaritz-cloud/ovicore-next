@@ -239,13 +239,13 @@ export default function LoginPage() {
             <div>
               <div className="brand-name dark">OviCore</div>
               <div className="brand-tagline dark">
-                Integrated poultry planning
+                Integrated poultry intelligence
               </div>
             </div>
           </div>
 
           <div className="login-heading">
-            <span className="secure-pill">Secure login</span>
+            <span className="secure-pill">Guardian secure login</span>
 
             <h2>Welcome back</h2>
 
@@ -332,7 +332,7 @@ export default function LoginPage() {
                 disabled={loading}
                 onClick={() => {
                   alert(
-                    "Password recovery will be added in the next security step."
+                    "Contact your Company Admin or OviCore administrator through your established contact channel. Never share your password."
                   );
                 }}
               >
@@ -357,11 +357,18 @@ export default function LoginPage() {
                   Signing in...
                 </>
               ) : (
-                "Sign in to OviCore"
+                "Sign in securely"
               )}
             </button>
           </form>
 
+          <div className="guardian-footer">
+            <svg aria-hidden="true" viewBox="0 0 48 54" width="48" height="54" fill="none">
+              <path d="M24 2 45 10v18c0 11-9 19-21 24C12 47 3 39 3 28V10Z" fill="#123c2e" stroke="#d6b56d" strokeWidth="2" />
+              <path d="m14 26 7 7 13-16" stroke="#d6b56d" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <div><strong>OviCore Guardian</strong><span>Enterprise security initiative · 8-layer architecture</span></div>
+          </div>
           <div className="login-support">
             <strong>Need access?</strong>
             <span>
@@ -811,6 +818,21 @@ export default function LoginPage() {
           animation: spin 700ms linear infinite;
         }
 
+        .guardian-footer {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 12px;
+          margin-top: 24px;
+          padding: 15px 12px;
+          border-radius: 12px;
+          background: #103d2d;
+          color: #fff;
+        }
+        .guardian-footer svg { flex-shrink: 0; }
+        .guardian-footer strong { display: block; font-size: 16px; }
+        .guardian-footer span { display: block; margin-top: 4px; color: #e3ca91; font-size: 12px; }
+        button:focus-visible { outline: 3px solid #b28b38; outline-offset: 3px; }
         .login-support {
           margin-top: 22px;
           padding-top: 20px;
