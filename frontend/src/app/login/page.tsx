@@ -382,21 +382,21 @@ export default function LoginPage() {
       <dialog ref={guardianDialog} id="guardian-overview" className="guardian-dialog" aria-labelledby="guardian-title" onClick={event => { if (event.target === event.currentTarget) guardianDialog.current?.close(); }}>
         <div className="guardian-dialog-content">
           <header className="guardian-dialog-header">
-            <div><span className="guardian-kicker">OVICORE GUARDIAN</span><h2 id="guardian-title">8 Layers of Enterprise Security</h2><p>Defence in depth. Eight complementary layers designed to protect your people, operations and information.</p></div>
+            <div><span className="guardian-kicker">OVICORE GUARDIAN</span><h2 id="guardian-title">8 Layers of Enterprise Security</h2><p>Eight complementary layers designed to protect your business, your people and your data.</p></div>
             <button type="button" className="guardian-close" aria-label="Close security overview" autoFocus onClick={() => guardianDialog.current?.close()}>×</button>
           </header>
           <div className="guardian-dialog-body">
             <ol className="guardian-layers">
-                <li><span className="layer-number">01</span><div><h3>Perimeter protection</h3><p>Protect the entry points to OviCore with secure connections and controls designed to filter unwanted traffic.</p></div></li>
-                <li><span className="layer-number">02</span><div><h3>Identity protection</h3><p>Verify who is signing in using strong passwords, multi-factor authentication and passkeys.</p></div></li>
-                <li><span className="layer-number">03</span><div><h3>Session protection</h3><p>Keep signed-in sessions protected through expiry, verification and the ability to revoke access.</p></div></li>
-                <li><span className="layer-number">04</span><div><h3>Application & API security</h3><p>Validate requests and enforce permissions so users can only perform authorised actions.</p></div></li>
-                <li><span className="layer-number">05</span><div><h3>Company & access isolation</h3><p>Keep each company’s operational information separate and restrict access to assigned responsibilities.</p></div></li>
-                <li><span className="layer-number">06</span><div><h3>Data protection</h3><p>Safeguard sensitive information through encryption, controlled access and recovery practices.</p></div></li>
-                <li><span className="layer-number">07</span><div><h3>Security intelligence</h3><p>Detect unusual activity, identify potential threats and notify authorised security personnel.</p></div></li>
-                <li><span className="layer-number">08</span><div><h3>Security governance</h3><p>Maintain audit records, review security controls and support continuous improvement.</p></div></li>
+                <li><span className="layer-number">01</span><div><h3>Perimeter protection</h3><p>Help prevent unauthorised traffic and potential threats from reaching OviCore.</p></div></li>
+                <li><span className="layer-number">02</span><div><h3>Identity protection</h3><p>Ensure only verified users can sign in through passwords, authenticators and secure passkeys.</p></div></li>
+                <li><span className="layer-number">03</span><div><h3>Session protection</h3><p>Protect users while signed in and terminate expired, compromised or unauthorised sessions.</p></div></li>
+                <li><span className="layer-number">04</span><div><h3>Application & API security</h3><p>Prevent unauthorised actions, malicious requests and misuse of system connections.</p></div></li>
+                <li><span className="layer-number">05</span><div><h3>Company & access isolation</h3><p>Keep each company’s data separate and ensure users only access authorised information.</p></div></li>
+                <li><span className="layer-number">06</span><div><h3>Data protection</h3><p>Protect sensitive business information against theft, unauthorised changes and data loss.</p></div></li>
+                <li><span className="layer-number">07</span><div><h3>Security intelligence</h3><p>Identify suspicious activity and alert the appropriate people to potential security threats.</p></div></li>
+                <li><span className="layer-number">08</span><div><h3>Security governance</h3><p>Record security events, maintain traceability and continuously review and strengthen protection.</p></div></li>
             </ol>
-            <p className="guardian-disclaimer">Architecture overview · These are our security design objectives. Controls are being progressively implemented and validated; this overview does not certify that every control is active.</p>
+            <p className="guardian-disclaimer">OviCore Guardian’s security architecture is being progressively implemented, tested and strengthened. These are design objectives, not confirmation that every control is active.</p>
             <button type="button" className="guardian-done" onClick={() => guardianDialog.current?.close()}>Back to sign in</button>
           </div>
         </div>
