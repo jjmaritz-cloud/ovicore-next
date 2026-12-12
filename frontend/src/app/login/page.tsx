@@ -849,7 +849,7 @@ export default function LoginPage() {
           gap: 12px;
           margin-top: 24px;
           padding: 15px 12px;
-          border-radius: 12px;
+          border-radius: 0;
           background: #103d2d;
           color: #fff;
         }
