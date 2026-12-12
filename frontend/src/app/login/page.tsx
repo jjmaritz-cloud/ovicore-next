@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 
@@ -42,6 +42,7 @@ function getSafeNextPath(): string {
 
 export default function LoginPage() {
   const router = useRouter();
+  const guardianDialog = useRef<HTMLDialogElement>(null);
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -362,13 +363,13 @@ export default function LoginPage() {
             </button>
           </form>
 
-          <div className="guardian-footer">
+          <button type="button" className="guardian-footer" aria-haspopup="dialog" aria-controls="guardian-overview" onClick={() => guardianDialog.current?.showModal()}>
             <svg aria-hidden="true" viewBox="0 0 48 54" width="48" height="54" fill="none">
               <path d="M24 2 45 10v18c0 11-9 19-21 24C12 47 3 39 3 28V10Z" fill="#123c2e" stroke="#d6b56d" strokeWidth="2" />
               <path d="m14 26 7 7 13-16" stroke="#d6b56d" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
-            <div><strong>OviCore Guardian</strong><span>Enterprise security initiative · 8-layer architecture</span></div>
-          </div>
+            <div><strong>OviCore Guardian</strong><span>Enterprise security initiative · 8-layer architecture</span><span className="guardian-link">Explore the 8 layers →</span></div>
+          </button>
           <div className="login-support">
             <strong>Need access?</strong>
             <span>
@@ -377,6 +378,29 @@ export default function LoginPage() {
           </div>
         </div>
       </section>
+
+      <dialog ref={guardianDialog} id="guardian-overview" className="guardian-dialog" aria-labelledby="guardian-title" onClick={event => { if (event.target === event.currentTarget) guardianDialog.current?.close(); }}>
+        <div className="guardian-dialog-content">
+          <header className="guardian-dialog-header">
+            <div><span className="guardian-kicker">OVICORE GUARDIAN</span><h2 id="guardian-title">8 Layers of Enterprise Security</h2><p>Defence in depth. Eight complementary layers designed to protect your people, operations and information.</p></div>
+            <button type="button" className="guardian-close" aria-label="Close security overview" autoFocus onClick={() => guardianDialog.current?.close()}>×</button>
+          </header>
+          <div className="guardian-dialog-body">
+            <ol className="guardian-layers">
+                <li><span className="layer-number">01</span><div><h3>Perimeter protection</h3><p>Protect the entry points to OviCore with secure connections and controls designed to filter unwanted traffic.</p></div></li>
+                <li><span className="layer-number">02</span><div><h3>Identity protection</h3><p>Verify who is signing in using strong passwords, multi-factor authentication and passkeys.</p></div></li>
+                <li><span className="layer-number">03</span><div><h3>Session protection</h3><p>Keep signed-in sessions protected through expiry, verification and the ability to revoke access.</p></div></li>
+                <li><span className="layer-number">04</span><div><h3>Application & API security</h3><p>Validate requests and enforce permissions so users can only perform authorised actions.</p></div></li>
+                <li><span className="layer-number">05</span><div><h3>Company & access isolation</h3><p>Keep each company’s operational information separate and restrict access to assigned responsibilities.</p></div></li>
+                <li><span className="layer-number">06</span><div><h3>Data protection</h3><p>Safeguard sensitive information through encryption, controlled access and recovery practices.</p></div></li>
+                <li><span className="layer-number">07</span><div><h3>Security intelligence</h3><p>Detect unusual activity, identify potential threats and notify authorised security personnel.</p></div></li>
+                <li><span className="layer-number">08</span><div><h3>Security governance</h3><p>Maintain audit records, review security controls and support continuous improvement.</p></div></li>
+            </ol>
+            <p className="guardian-disclaimer">Architecture overview · These are our security design objectives. Controls are being progressively implemented and validated; this overview does not certify that every control is active.</p>
+            <button type="button" className="guardian-done" onClick={() => guardianDialog.current?.close()}>Back to sign in</button>
+          </div>
+        </div>
+      </dialog>
 
       <style jsx>{`
         * {
@@ -833,6 +857,25 @@ export default function LoginPage() {
         .guardian-footer strong { display: block; font-size: 16px; }
         .guardian-footer span { display: block; margin-top: 4px; color: #e3ca91; font-size: 12px; }
         button:focus-visible { outline: 3px solid #b28b38; outline-offset: 3px; }
+        .guardian-footer { width: 100%; border: 1px solid transparent; cursor: pointer; text-align: left; font-family: inherit; }
+        .guardian-footer:hover { border-color: #d6b56d; background: #164a38; }
+        .guardian-footer .guardian-link { color: #fff; font-weight: 700; font-size: 11px; margin-top: 7px; }
+        .guardian-dialog { width: min(880px, calc(100% - 32px)); max-height: calc(100vh - 32px); padding: 0; border: 1px solid #dce8e1; border-radius: 20px; background: #f7faf8; color: #173f31; overflow: auto; box-shadow: 0 24px 90px #0005; font-family: inherit; }
+        .guardian-dialog::backdrop { background: rgba(5, 28, 20, .68); }
+        .guardian-dialog-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 26px; background: #103d2d; color: white; }
+        .guardian-kicker { font-size: 12px; font-weight: 800; letter-spacing: .16em; color: #e3ca91; }
+        .guardian-dialog-header h2 { margin: 9px 0; font-size: clamp(22px, 4vw, 32px); line-height: 1.15; }
+        .guardian-dialog-header p { margin: 0; color: #e1eee7; font-size: 14px; line-height: 1.5; }
+        .guardian-close { flex: 0 0 40px; height: 40px; border: 1px solid #c6a960; border-radius: 10px; background: transparent; color: white; font-size: 26px; cursor: pointer; }
+        .guardian-dialog-body { padding: 24px; }
+        .guardian-layers { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; list-style: none; margin: 0; padding: 0; }
+        .guardian-layers li { display: flex; gap: 12px; align-items: flex-start; padding: 16px; background: white; border: 1px solid #dce8e1; border-radius: 12px; }
+        .layer-number { display: grid; place-items: center; flex: 0 0 36px; height: 36px; background: #103d2d; color: #e3ca91; border-radius: 9px; font-size: 14px; font-weight: 800; }
+        .guardian-layers h3 { margin: 0 0 5px; font-size: 15px; line-height: 1.3; }
+        .guardian-layers p { margin: 0; color: #496357; font-size: 13px; line-height: 1.5; }
+        .guardian-disclaimer { font-size: 12px; color: #52695e; line-height: 1.5; margin: 18px 0; }
+        .guardian-done { display: block; margin-left: auto; border: 0; border-radius: 9px; padding: 12px 20px; background: #103d2d; color: white; font-weight: 700; cursor: pointer; }
+        @media (max-width: 650px) { .guardian-layers { grid-template-columns: 1fr; } .guardian-dialog-header, .guardian-dialog-body { padding: 16px; } }
         .login-support {
           margin-top: 22px;
           padding-top: 20px;
